@@ -258,7 +258,7 @@ class Socket(_base.Socket):
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _base._OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
         name: str | bytes | None = None,
@@ -302,16 +302,6 @@ class Socket(_base.Socket):
     def stats(self) -> Stat | None:
         """Get snapshot of statistics for this socket."""
         return socket_stats(self)
-
-    def stat(self, name: str) -> int | str | bool | None:
-        """Get a single statistic value by name for this socket."""
-        st = socket_stats(self)
-        if st is None:
-            raise KeyError(name)
-        for child in st.children:
-            if child.name == name:
-                return child.value
-        raise KeyError(name)
 
     if TYPE_CHECKING:
 
@@ -389,43 +379,6 @@ class Bus0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_bus0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_bus0_open_raw
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
-
 
 class Pair0(Socket):
     """A socket for bidrectional, one-to-one communication, with a single
@@ -445,43 +398,6 @@ class Pair0(Socket):
 
     _opener: _base._OpenerFn | None = lib.nng_pair0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_pair0_open_raw
-
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
 
 
 class Pair1(Socket):
@@ -537,14 +453,15 @@ class Pair1(Socket):
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _base._OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
         name: str | bytes | None = None,
         tls_config: TLSConfig | None = None,
     ) -> None:
         if opener is None:
-            if raw:
+            is_raw = self._default_raw if raw is None else raw
+            if is_raw:
                 opener = lib.nng_pair1_open_raw
             elif polyamorous:
                 opener = lib.nng_pair1_open_poly
@@ -595,43 +512,6 @@ class Push0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_push0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_push0_open_raw
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
-
 
 class Pull0(Socket):
     """A pull0 socket.
@@ -652,43 +532,6 @@ class Pull0(Socket):
 
     _opener: _base._OpenerFn | None = lib.nng_pull0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_pull0_open_raw
-
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
 
 
 class Pub0(Socket):
@@ -719,45 +562,8 @@ class Pub0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_pub0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_pub0_open_raw
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
 
-
-class Sub0(Socket):
+class Sub0(_base._SubMixin, Socket):
     """A sub0 socket.
 
     The Python version of `nng_sub
@@ -812,7 +618,7 @@ class Sub0(Socket):
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _base._OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
         name: str | bytes | None = None,
@@ -838,22 +644,6 @@ class Sub0(Socket):
             name=name,
             tls_config=tls_config,
         )
-
-    def _configure_protocol_options(self) -> None:
-        topics = self._init_topics
-        self._init_topics = None
-        if topics is not None:
-            # special-case str/bytes
-            if isinstance(topics, (str, bytes)):
-                topics = [topics]
-            for topic in topics:
-                self.subscribe(topic)
-
-    @property
-    def subscriptions(self) -> frozenset[bytes]:
-        """Return a frozenset of current subscriptions (as bytes)."""
-        with self._sub_lock:
-            return frozenset(self._subscriptions)
 
     def subscribe(self, topic: str | bytes) -> None:
         """Subscribe to the specified topic.
@@ -889,26 +679,6 @@ class Sub0(Socket):
         with self._sub_lock:
             options._setopt_string_nonnull(self, b"sub:unsubscribe", topic)
             self._subscriptions.discard(topic)
-
-    def subscribe_all(self, topics: Iterable[str | bytes]) -> None:
-        """Subscribe to multiple topics at once.
-
-        Args:
-            topics: An iterable of :class:`str` or :class:`bytes` topics.
-
-        """
-        for topic in topics:
-            self.subscribe(topic)
-
-    def unsubscribe_all(self) -> None:
-        """Unsubscribe from all current subscriptions."""
-        with self._sub_lock:
-            current = list(self._subscriptions)
-            for topic in current:
-                try:
-                    self.unsubscribe(topic)
-                except NoEntry:
-                    pass
 
 
 class Req0(Socket):
@@ -960,7 +730,7 @@ class Req0(Socket):
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _base._OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
         name: str | bytes | None = None,
@@ -1015,45 +785,8 @@ class Rep0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_rep0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_rep0_open_raw
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
 
-
-class Surveyor0(Socket):
+class Surveyor0(_base._SurveyorMixin, Socket):
     """A surveyor0 socket.
 
     The Python version of `nng_surveyor
@@ -1078,7 +811,6 @@ class Surveyor0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_surveyor0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_surveyor0_open_raw
     _nonblock_recv_first = False
-    survey_time = MsOption("surveyor:survey-time")
 
     def __init__(
         self,
@@ -1094,7 +826,7 @@ class Surveyor0(Socket):
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _base._OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
         name: str | bytes | None = None,
@@ -1121,135 +853,11 @@ class Surveyor0(Socket):
         if survey_time is not None:
             self.survey_time = survey_time
 
-    def send(self, data: _base.ReadableBuffer, block: bool = True) -> None:
-        _ensure_can_send(data)
-        if not self.raw:
-            self._survey_active = True
-            try:
-                super().send(data, block=block)
-            except BaseException:
-                self._survey_active = False
-                raise
-        else:
-            super().send(data, block=block)
+    if TYPE_CHECKING:
 
-    def send_msg(self, msg: _base.Message, block: bool = True) -> None:
-        with msg._mem_freed_lock:
-            msg._ensure_can_send()
-        if not self.raw:
-            self._survey_active = True
-            try:
-                super().send_msg(msg, block=block)
-            except BaseException:
-                self._survey_active = False
-                raise
-        else:
-            super().send_msg(msg, block=block)
+        def recv_msg(self, block: bool = True) -> Message: ...
 
-    async def asend(self, data: _base.ReadableBuffer) -> None:
-        _ensure_can_send(data)
-        if not self.raw:
-            self._survey_active = True
-            try:
-                await super().asend(data)
-            except BaseException:
-                self._survey_active = False
-                raise
-        else:
-            await super().asend(data)
-
-    async def asend_msg(self, msg: _base.Message) -> None:
-        with msg._mem_freed_lock:
-            msg._ensure_can_send()
-        if not self.raw:
-            self._survey_active = True
-            try:
-                await super().asend_msg(msg)
-            except BaseException:
-                self._survey_active = False
-                raise
-        else:
-            await super().asend_msg(msg)
-
-    def recv_msg(self, block: bool = True) -> Message:
-        try:
-            return super().recv_msg(block=block)
-        except Timeout:
-            self._survey_active = False
-            raise
-        except BadState as e:
-            if self._survey_active:
-                self._survey_active = False
-                raise Timeout("Timed out", int(lib.NNG_ETIMEDOUT)) from e
-            raise
-
-    async def arecv_msg(self) -> Message:
-        try:
-            return await super().arecv_msg()
-        except Timeout:
-            self._survey_active = False
-            raise
-        except BadState as e:
-            if self._survey_active:
-                self._survey_active = False
-                raise Timeout("Timed out", int(lib.NNG_ETIMEDOUT)) from e
-            raise
-
-    async def asurvey(
-        self,
-        data: _base.ReadableBuffer,
-        *,
-        timeout: int | None = None,
-        max_responses: int | None = None,
-    ) -> list[bytes]:
-        """Send a survey and collect all responses until timeout.
-
-        Args:
-            data: Survey message to send (bytes).
-            timeout: Response collection timeout in ms. If None, uses
-                the socket's recv_timeout.
-            max_responses: Maximum number of responses to collect. If
-                None (the default), collects all responses until timeout.
-                Useful for bounding memory usage when the number of
-                respondents is unknown.
-
-        Returns:
-            list[bytes]: All responses received before timeout or
-            max_responses limit.
-
-        Note:
-            The survey protocol does not support nng contexts, so when a
-            ``timeout`` is provided this method temporarily modifies the
-            socket-level ``recv_timeout``. A try/finally block ensures the
-            original value is restored, but callers sharing the socket
-            across concurrent tasks should be aware this is not task-safe.
-            If task-safety is required, use a dedicated socket per task.
-        """
-        old_recv_timeout = self.recv_timeout
-        old_survey_time = self.survey_time
-        if timeout is not None:
-            self.recv_timeout = timeout
-            self.survey_time = timeout
-
-        try:
-            await self.asend(data)
-            responses: list[bytes] = []
-            while True:
-                if max_responses is not None and len(responses) >= max_responses:
-                    break
-                try:
-                    response = await self.arecv()
-                    responses.append(response)
-                except (Timeout, BadState):
-                    break
-            return responses
-        finally:
-            try:
-                if timeout is not None:
-                    self.recv_timeout = old_recv_timeout
-                    self.survey_time = old_survey_time
-            except Closed:
-                pass
+        async def arecv_msg(self) -> Message: ...
 
 
 class Respondent0(Socket):
@@ -1274,501 +882,71 @@ class Respondent0(Socket):
     _opener: _base._OpenerFn | None = lib.nng_respondent0_open
     _raw_opener: _base._OpenerFn | None = lib.nng_respondent0_open_raw
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = False,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
-
 
 class RawBus0(Bus0):
     """A raw bus0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawPair0(Pair0):
     """A raw pair0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawPair1(Pair1):
     """A raw pair1 socket."""
 
-    def __init__(
-        self,
-        *,
-        polyamorous: bool = False,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            polyamorous=polyamorous,
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawPush0(Push0):
     """A raw push0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawPull0(Pull0):
     """A raw pull0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawPub0(Pub0):
     """A raw pub0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawSub0(Sub0):
     """A raw sub0 socket."""
 
-    def __init__(
-        self,
-        *,
-        topics: str | bytes | Iterable[str | bytes] | None = None,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            topics=topics,
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawReq0(Req0):
     """A raw req0 socket."""
 
-    def __init__(
-        self,
-        *,
-        resend_time: int | None = None,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            resend_time=resend_time,
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawRep0(Rep0):
     """A raw rep0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawSurveyor0(Surveyor0):
     """A raw surveyor0 socket."""
 
-    def __init__(
-        self,
-        *,
-        survey_time: int | None = None,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            survey_time=survey_time,
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class RawRespondent0(Respondent0):
     """A raw respondent0 socket."""
 
-    def __init__(
-        self,
-        *,
-        dial: str | bytes | None = None,
-        listen: str | bytes | None = None,
-        recv_timeout: int | None = None,
-        send_timeout: int | None = None,
-        recv_buffer_size: int | None = None,
-        send_buffer_size: int | None = None,
-        recv_max_size: int | None = None,
-        reconnect_time_min: int | None = None,
-        reconnect_time_max: int | None = None,
-        opener: _base._OpenerFn | None = None,
-        raw: bool = True,
-        block_on_dial: bool | None = None,
-        async_backend: str | None = None,
-        name: str | bytes | None = None,
-        tls_config: TLSConfig | None = None,
-    ) -> None:
-        super().__init__(
-            dial=dial,
-            listen=listen,
-            recv_timeout=recv_timeout,
-            send_timeout=send_timeout,
-            recv_buffer_size=recv_buffer_size,
-            send_buffer_size=send_buffer_size,
-            recv_max_size=recv_max_size,
-            reconnect_time_min=reconnect_time_min,
-            reconnect_time_max=reconnect_time_max,
-            opener=opener,
-            raw=raw,
-            block_on_dial=block_on_dial,
-            async_backend=async_backend,
-            name=name,
-            tls_config=tls_config,
-        )
+    _default_raw = True
 
 
 class Dialer(_base.Dialer):

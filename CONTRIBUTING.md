@@ -62,31 +62,15 @@ export CMAKE_C_COMPILER_LAUNCHER=sccache
 pip install -e '.[dev]'
 ```
 
-##### 2. Cache or reuse CMake dependencies locally
-
-By default, CMake's `FetchContent` downloads NNG (v1 and v2) and mbedTLS (or wolfSSL) from GitHub during
-the build. To avoid re-downloading across rebuilds or clean environments, you can place checkouts in-tree (`./nng`, `./nng_v2`, `./mbedtls`, `./wolfssl`, which `CMakeLists.txt` auto-detects) or point CMake to local clones via `NNG_SOURCE_DIR`, `NNG_V2_SOURCE_DIR`, `MBEDTLS_SOURCE_DIR`, `WOLFSSL_SOURCE_DIR` (or `FETCHCONTENT_SOURCE_DIR_*`):
-
-```bash
-# Clone once locally
-git clone --branch v1.12.5 https://github.com/nanomsg/nng ~/deps/nng
-git clone --branch v2.1.0 https://github.com/nanomsg/nng ~/deps/nng_v2
-git clone --branch v3.6.5 https://github.com/Mbed-TLS/mbedtls ~/deps/mbedtls
-git clone --branch v5.9.4-stable https://github.com/wolfSSL/wolfssl ~/deps/wolfssl
-
-# Build with local sources via CMake defines
-pip install -e . \
-  -C cmake.define.NNG_SOURCE_DIR=$HOME/deps/nng \
-  -C cmake.define.NNG_V2_SOURCE_DIR=$HOME/deps/nng_v2 \
-  -C cmake.define.MBEDTLS_SOURCE_DIR=$HOME/deps/mbedtls
-```
+To build offline or reuse local checkouts of NNG v1/v2, mbedTLS, or wolfSSL,
+see `docs/developing.rst` and `docs/installation.rst`.
 
 #### Testing Free-Threaded Python (PEP 703)
 
-`pynng` supports free-threaded CPython (Python 3.13t and 3.14t with the GIL disabled):
+`pynng` supports free-threaded CPython (Python 3.14t and 3.15t with the GIL disabled):
 
 ```bash
-uv venv --python 3.13t
+uv venv --python 3.14t
 source .venv/bin/activate
 uv pip install -e '.[dev]'           # add ,codegen to regenerate cdef/.pyi stubs with headerkit
 pytest test
@@ -158,8 +142,9 @@ function documentation.
 
 | Workflow | Purpose | Trigger |
 |----------|---------|---------|
-| `smoketest` | Run tests on Python 3.10-3.14 (Ubuntu) | Push, PR |
+| `smoketest` | Run tests on Python 3.10–3.15 and PyPy 3.11 (Ubuntu) | Push, PR |
 | `cibuildwheel` | Build wheels for all platforms, publish releases | Push, PR, Release |
+| `sanitizers` | Build and test with ASan and UBSan (Linux) | Push, PR |
 | `benchmarks` | Performance regression testing and throughput benchmarks | Push, PR |
 | `check-nng` | Check for NNG upstream updates | Daily |
 | `check-python` | Check for new Python versions | Weekly (Monday) |
@@ -202,19 +187,5 @@ which derives the version from git tags.
 
 ## Debugging
 
-To get a debug build, change `cmake.build-type` from `"Release"` to `"Debug"`
-in `pyproject.toml`, then reinstall:
-
-```bash
-uv pip install -v -e '.[dev]'
-```
-
-This builds all C extensions and libraries with debug symbols. You can then
-debug the C code using gdb or lldb. For VS Code with lldb:
-
-1. Set a breakpoint in the Python code before the C code you want to debug.
-2. Run the Python code via the debugger (e.g., `Python: Current File` launch config).
-3. When the breakpoint is hit, launch the `Attach (lldb)` configuration in VS Code
-   and select the process from the list.
-4. You should now be able to step through the C code when you release the Python
-   breakpoint.
+See the *Debugging* section in `docs/developing.rst` for building with debug
+symbols (`-C cmake.build-type=Debug`) and attaching `gdb` / `lldb`.
