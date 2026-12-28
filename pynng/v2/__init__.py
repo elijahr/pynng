@@ -1,10 +1,11 @@
 """
 pynng.v2 -- nng v2 protocol bindings for Python.
 
-.. warning::
+.. note::
 
-    nng v2 is experimental/alpha. The API may change between releases.
-    This module requires the ``_nng_v2`` CFFI extension to be built.
+    This module provides bindings backed by nng v2 and requires the
+    ``_nng_v2`` CFFI extension to be built. The ``pynng.v2`` Python API
+    may continue to evolve between releases.
 
 This module provides the same protocol classes as ``pynng`` (v1), but backed
 by nng v2 (pinned to ``v2.1.0`` by default; ``pynng`` 1.x defaults to nng v1

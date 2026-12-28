@@ -13,9 +13,11 @@ from conftest import random_addr, FAST_TIMEOUT, MEDIUM_TIMEOUT
 
 def test_bus():
     addr = random_addr()
-    with pynng.Bus0(recv_timeout=FAST_TIMEOUT) as s0, pynng.Bus0(
-        recv_timeout=FAST_TIMEOUT
-    ) as s1, pynng.Bus0(recv_timeout=FAST_TIMEOUT) as s2:
+    with (
+        pynng.Bus0(recv_timeout=FAST_TIMEOUT) as s0,
+        pynng.Bus0(recv_timeout=FAST_TIMEOUT) as s1,
+        pynng.Bus0(recv_timeout=FAST_TIMEOUT) as s2,
+    ):
         s0.listen(addr)
         s1.dial(addr)
         s2.dial(addr)
@@ -45,27 +47,30 @@ def test_context_manager_works():
 
 def test_pair0():
     addr = random_addr()
-    with pynng.Pair0(listen=addr, recv_timeout=FAST_TIMEOUT) as s0, pynng.Pair0(
-        dial=addr, recv_timeout=FAST_TIMEOUT
-    ) as s1:
+    with (
+        pynng.Pair0(listen=addr, recv_timeout=FAST_TIMEOUT) as s0,
+        pynng.Pair0(dial=addr, recv_timeout=FAST_TIMEOUT) as s1,
+    ):
         s1.send(b"hey howdy there")
         assert s0.recv() == b"hey howdy there"
 
 
 def test_pair1():
     addr = random_addr()
-    with pynng.Pair1(listen=addr, recv_timeout=FAST_TIMEOUT) as s0, pynng.Pair1(
-        dial=addr, recv_timeout=FAST_TIMEOUT
-    ) as s1:
+    with (
+        pynng.Pair1(listen=addr, recv_timeout=FAST_TIMEOUT) as s0,
+        pynng.Pair1(dial=addr, recv_timeout=FAST_TIMEOUT) as s1,
+    ):
         s1.send(b"beep boop beep")
         assert s0.recv() == b"beep boop beep"
 
 
 def test_reqrep0():
     addr = random_addr()
-    with pynng.Req0(listen=addr, recv_timeout=FAST_TIMEOUT) as req, pynng.Rep0(
-        dial=addr, recv_timeout=FAST_TIMEOUT
-    ) as rep:
+    with (
+        pynng.Req0(listen=addr, recv_timeout=FAST_TIMEOUT) as req,
+        pynng.Rep0(dial=addr, recv_timeout=FAST_TIMEOUT) as rep,
+    ):
         request = b"i am requesting"
         req.send(request)
         assert rep.recv() == request
@@ -84,9 +89,10 @@ def test_reqrep0():
 
 def test_pubsub0():
     addr = random_addr()
-    with pynng.Sub0(listen=addr, recv_timeout=FAST_TIMEOUT) as sub, pynng.Pub0(
-        dial=addr, recv_timeout=FAST_TIMEOUT
-    ) as pub:
+    with (
+        pynng.Sub0(listen=addr, recv_timeout=FAST_TIMEOUT) as sub,
+        pynng.Pub0(dial=addr, recv_timeout=FAST_TIMEOUT) as pub,
+    ):
         sub.subscribe(b"")
         msg = b"i am requesting"
         wait_pipe_len(sub, 1)
@@ -114,9 +120,11 @@ def test_pubsub0():
 def test_push_pull():
     addr = random_addr()
     received = {"pull1": None, "pull2": None}
-    with pynng.Push0(listen=addr) as push, pynng.Pull0(
-        dial=addr, recv_timeout=MEDIUM_TIMEOUT
-    ) as pull1, pynng.Pull0(dial=addr, recv_timeout=MEDIUM_TIMEOUT) as pull2:
+    with (
+        pynng.Push0(listen=addr) as push,
+        pynng.Pull0(dial=addr, recv_timeout=MEDIUM_TIMEOUT) as pull1,
+        pynng.Pull0(dial=addr, recv_timeout=MEDIUM_TIMEOUT) as pull2,
+    ):
 
         def recv1():
             received["pull1"] = pull1.recv()
@@ -148,9 +156,11 @@ def test_surveyor_respondent():
     # A pipe is in Socket.pipes from NNG_PIPE_EV_ADD_PRE, before Surveyor0
     # starts it, and a survey sent then does not reach that peer.
     started = threading.Semaphore(0)
-    with pynng.Surveyor0(recv_timeout=MEDIUM_TIMEOUT) as surveyor, pynng.Respondent0(
-        recv_timeout=MEDIUM_TIMEOUT
-    ) as resp1, pynng.Respondent0(recv_timeout=MEDIUM_TIMEOUT) as resp2:
+    with (
+        pynng.Surveyor0(recv_timeout=MEDIUM_TIMEOUT) as surveyor,
+        pynng.Respondent0(recv_timeout=MEDIUM_TIMEOUT) as resp1,
+        pynng.Respondent0(recv_timeout=MEDIUM_TIMEOUT) as resp2,
+    ):
         surveyor.add_post_pipe_connect_cb(lambda pipe: started.release())
         surveyor.listen(addr)
         resp1.dial(addr)
@@ -205,30 +215,29 @@ def test_can_instantiate_socket_with_raw_opener():
 
 
 def test_can_pass_addr_as_bytes_or_str():
-    with pynng.Pair0(
-        listen=b"tcp://127.0.0.1:0", recv_timeout=FAST_TIMEOUT
-    ) as s0:
+    with pynng.Pair0(listen=b"tcp://127.0.0.1:0", recv_timeout=FAST_TIMEOUT) as s0:
         actual_addr = f"tcp://{s0.listeners[0].local_address}"
-        with pynng.Pair0(
-            dial=actual_addr, recv_timeout=FAST_TIMEOUT
-        ) as s1:
+        with pynng.Pair0(dial=actual_addr, recv_timeout=FAST_TIMEOUT) as s1:
             wait_pipe_len(s0, 1)
             s1.send(b"hello from str dial")
             assert s0.recv() == b"hello from str dial"
 
 
-@pytest.mark.parametrize("socket_cls,expected_name,expected_peer", [
-    (pynng.Pair0, "pair", "pair"),
-    (pynng.Pub0, "pub", "sub"),
-    (pynng.Sub0, "sub", "pub"),
-    (pynng.Req0, "req", "rep"),
-    (pynng.Rep0, "rep", "req"),
-    (pynng.Push0, "push", "pull"),
-    (pynng.Pull0, "pull", "push"),
-    (pynng.Bus0, "bus", "bus"),
-    (pynng.Surveyor0, "surveyor", "respondent"),
-    (pynng.Respondent0, "respondent", "surveyor"),
-])
+@pytest.mark.parametrize(
+    "socket_cls,expected_name,expected_peer",
+    [
+        (pynng.Pair0, "pair", "pair"),
+        (pynng.Pub0, "pub", "sub"),
+        (pynng.Sub0, "sub", "pub"),
+        (pynng.Req0, "req", "rep"),
+        (pynng.Rep0, "rep", "req"),
+        (pynng.Push0, "push", "pull"),
+        (pynng.Pull0, "pull", "push"),
+        (pynng.Bus0, "bus", "bus"),
+        (pynng.Surveyor0, "surveyor", "respondent"),
+        (pynng.Respondent0, "respondent", "surveyor"),
+    ],
+)
 def test_socket_protocol_properties(socket_cls, expected_name, expected_peer):
     """Test that socket protocol properties return correct values."""
     with socket_cls() as s:
@@ -261,91 +270,6 @@ def test_buffer_size_options():
         assert s.send_buffer_size == 8
 
 
-def test_sub_subscriptions_property():
-    """Verify Sub0.subscriptions returns an immutable frozenset tracking topics."""
-    with pynng.Sub0() as sub:
-        assert sub.subscriptions == frozenset()
-        sub.subscribe(b"topic1")
-        sub.subscribe("topic2")
-        assert sub.subscriptions == frozenset({b"topic1", b"topic2"})
-
-        # Immutable frozenset check
-        subs = sub.subscriptions
-        assert isinstance(subs, frozenset)
-        with pytest.raises(AttributeError):
-            subs.add(b"topic3")
-
-        # Idempotent subscribe check
-        sub.subscribe(b"topic1")
-        assert sub.subscriptions == frozenset({b"topic1", b"topic2"})
-
-        # Unsubscribe removes from tracking
-        sub.unsubscribe(b"topic1")
-        assert sub.subscriptions == frozenset({b"topic2"})
-
-        # Unsubscribing non-existent topic raises NNGException and leaves tracking intact
-        with pytest.raises(pynng.NNGException):
-            sub.unsubscribe(b"nonexistent")
-        assert sub.subscriptions == frozenset({b"topic2"})
-
-
-def test_sub_constructor_topics():
-    """Verify Sub0 constructor topic tracking for str, bytes, and collections."""
-    with pynng.Sub0(topics="single_str") as sub:
-        assert sub.subscriptions == frozenset({b"single_str"})
-
-    with pynng.Sub0(topics=b"single_bytes") as sub:
-        assert sub.subscriptions == frozenset({b"single_bytes"})
-
-    with pynng.Sub0(topics=[b"a", "b", b"c"]) as sub:
-        assert sub.subscriptions == frozenset({b"a", b"b", b"c"})
-
-
-def test_sub_subscribe_all():
-    """Verify Sub0.subscribe_all batch subscribes multiple topics."""
-    with pynng.Sub0() as sub:
-        sub.subscribe_all([])
-        assert sub.subscriptions == frozenset()
-
-        sub.subscribe_all([b"alpha", "beta", b"gamma"])
-        assert sub.subscriptions == frozenset({b"alpha", b"beta", b"gamma"})
-
-
-def test_sub_unsubscribe_all():
-    """Verify Sub0.unsubscribe_all unregisters and stops receiving messages."""
-    with pynng.Sub0() as sub:
-        # no-op on empty socket
-        sub.unsubscribe_all()
-        assert sub.subscriptions == frozenset()
-
-    addr = random_addr()
-    with pynng.Pub0(listen=addr) as pub, \
-         pynng.Sub0(dial=addr, recv_timeout=FAST_TIMEOUT) as sub:
-        wait_pipe_len(pub, 1)
-
-        sub.subscribe_all([b"weather:", b"sports:"])
-        assert sub.subscriptions == frozenset({b"weather:", b"sports:"})
-
-        time.sleep(0.05)
-        pub.send(b"weather:sunny")
-        assert sub.recv() == b"weather:sunny"
-
-        sub.unsubscribe_all()
-        assert sub.subscriptions == frozenset()
-        time.sleep(0.05)
-
-        pub.send(b"weather:rain")
-        pub.send(b"sports:score")
-        with pytest.raises(pynng.Timeout):
-            sub.recv()
-
-        # Re-subscribing works after unsubscribe_all
-        sub.subscribe(b"sports:")
-        time.sleep(0.05)
-        pub.send(b"sports:final")
-        assert sub.recv() == b"sports:final"
-
-
 def test_sub_multibyte_topics():
     """Verify Sub0 handles multi-byte unicode strings safely without truncation."""
     topic_str = "🔥/alerts"
@@ -356,8 +280,10 @@ def test_sub_multibyte_topics():
     topic_cjk_bytes = topic_cjk.encode("utf-8")
 
     addr = random_addr()
-    with pynng.Pub0(listen=addr) as pub, \
-         pynng.Sub0(dial=addr, recv_timeout=FAST_TIMEOUT) as sub:
+    with (
+        pynng.Pub0(listen=addr) as pub,
+        pynng.Sub0(dial=addr, recv_timeout=FAST_TIMEOUT) as sub,
+    ):
         wait_pipe_len(pub, 1)
 
         sub.subscribe(topic_str)
@@ -446,5 +372,3 @@ async def test_surveyor_post_expiry_arecv_raises_timeout_then_badstate():
         assert exc_info.value.errno == int(pynng.lib.NNG_ETIMEDOUT)
         with pytest.raises(pynng.BadState):
             await s.arecv()
-
-

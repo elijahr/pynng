@@ -18,14 +18,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 import pynng
 
 _ADDR_COUNTER = itertools.count()
 
 
-def get_git_info() -> Dict[str, str]:
+def get_git_info() -> dict[str, str]:
     """Retrieve current git branch and commit SHA."""
     info = {"commit": "unknown", "branch": "unknown"}
     try:
@@ -33,7 +33,7 @@ def get_git_info() -> Dict[str, str]:
             ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
         ).strip()
         info["commit"] = sha[:8]
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         pass
     env_branch = os.environ.get("BENCH_BRANCH_NAME", "").strip()
     if env_branch:
@@ -46,7 +46,7 @@ def get_git_info() -> Dict[str, str]:
             text=True,
         ).strip()
         info["branch"] = branch
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         pass
     return info
 
@@ -82,7 +82,7 @@ def cleanup_ipc_addr(transport: str, addr: str) -> None:
 # ---------------------------------------------------------------------------
 async def bench_async_stream(
     transport: str, count: int, payload_size: int, warmup: int = 500, rounds: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if count < 1:
         raise ValueError("count must be >= 1")
     if rounds < 1:
@@ -109,7 +109,7 @@ async def bench_async_stream(
             await warmup_run()
 
             # Multi-trial timed runs (best-of-N, GC disabled during timed section)
-            elapsed_times: List[float] = []
+            elapsed_times: list[float] = []
             for _ in range(rounds):
                 gc.collect()
                 gc_was_enabled = gc.isenabled()
@@ -158,7 +158,7 @@ async def bench_async_stream(
 # ---------------------------------------------------------------------------
 async def bench_async_pingpong(
     transport: str, count: int, payload_size: int, warmup: int = 1000, rounds: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if count < 1:
         raise ValueError("count must be >= 1")
     if rounds < 1:
@@ -195,7 +195,7 @@ async def bench_async_pingpong(
                 await s1.arecv()
 
             # Multi-trial timed runs (best-of-N, GC disabled during timed section)
-            best_latencies: List[int] = []
+            best_latencies: list[int] = []
             best_total_sec = float("inf")
 
             for _ in range(rounds):
@@ -203,7 +203,7 @@ async def bench_async_pingpong(
                 gc_was_enabled = gc.isenabled()
                 gc.disable()
 
-                latencies_ns: List[int] = []
+                latencies_ns: list[int] = []
                 try:
                     t_start = time.perf_counter()
                     for _ in range(count):
@@ -262,8 +262,12 @@ async def bench_async_pingpong(
 # Benchmark 3: Multi-Context Concurrent Fan-In (Rep0 / Req0 Context arecv)
 # ---------------------------------------------------------------------------
 async def bench_async_context_fanin(
-    count: int, num_contexts: int = 4, payload_size: int = 64, warmup: int = 500, rounds: int = 3
-) -> Dict[str, Any]:
+    count: int,
+    num_contexts: int = 4,
+    payload_size: int = 64,
+    warmup: int = 500,
+    rounds: int = 3,
+) -> dict[str, Any]:
     if count < 1:
         raise ValueError("count must be >= 1")
     if num_contexts < 1:
@@ -295,7 +299,7 @@ async def bench_async_context_fanin(
         await asyncio.gather(*warmup_tasks)
 
         # Multi-trial timed runs (best-of-N, GC disabled during timed section)
-        elapsed_times: List[float] = []
+        elapsed_times: list[float] = []
         for _ in range(rounds):
             gc.collect()
             gc_was_enabled = gc.isenabled()
@@ -346,7 +350,7 @@ async def bench_async_context_fanin(
 # ---------------------------------------------------------------------------
 def bench_sync_stream(
     transport: str, count: int, payload_size: int, warmup: int = 500, rounds: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if count < 1:
         raise ValueError("count must be >= 1")
     if rounds < 1:
@@ -368,7 +372,7 @@ def bench_sync_stream(
                 s1.send(payload)
                 s2.recv()
 
-            elapsed_times: List[float] = []
+            elapsed_times: list[float] = []
             for _ in range(rounds):
                 gc.collect()
                 gc_was_enabled = gc.isenabled()
@@ -408,10 +412,14 @@ def bench_sync_stream(
 # CLI Runner and Formatting
 # ---------------------------------------------------------------------------
 def run_all_benchmarks(
-    count: int, transports: List[str], payload_size: int, rounds: int = 3, warmup: int = 500
-) -> Dict[str, Any]:
+    count: int,
+    transports: list[str],
+    payload_size: int,
+    rounds: int = 3,
+    warmup: int = 500,
+) -> dict[str, Any]:
     git_info = get_git_info()
-    suite_data: Dict[str, Any] = {
+    suite_data: dict[str, Any] = {
         "metadata": {
             "timestamp": time.time(),
             "date": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
@@ -433,7 +441,9 @@ def run_all_benchmarks(
     print("=" * 80)
     print(f"Python: {sys.version.split()[0]} ({platform.python_implementation()})")
     print(f"Platform: {platform.system()} {platform.machine()}")
-    print(f"Payload Size: {payload_size} bytes  |  Iterations: {count:,}  |  Rounds (best-of): {rounds}")
+    print(
+        f"Payload Size: {payload_size} bytes  |  Iterations: {count:,}  |  Rounds (best-of): {rounds}"
+    )
     print("-" * 80)
 
     # 1. Sync Baseline
@@ -441,21 +451,31 @@ def run_all_benchmarks(
     for t in transports:
         res = bench_sync_stream(t, count, payload_size, warmup=warmup, rounds=rounds)
         suite_data["benchmarks"].append(res)
-        print(f"  - {t:<8}: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)")
+        print(
+            f"  - {t:<8}: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)"
+        )
 
     # 2. Async Stream Throughput
     print("\n[2/4] Running Async Pipelined Stream (Throughput)...")
     for t in transports:
-        res = asyncio.run(bench_async_stream(t, count, payload_size, warmup=warmup, rounds=rounds))
+        res = asyncio.run(
+            bench_async_stream(t, count, payload_size, warmup=warmup, rounds=rounds)
+        )
         suite_data["benchmarks"].append(res)
-        print(f"  - {t:<8}: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)  [{res['mb_per_sec']:>6.2f} MB/s]")
+        print(
+            f"  - {t:<8}: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)  [{res['mb_per_sec']:>6.2f} MB/s]"
+        )
 
     # 3. Async Ping-Pong Round-Trip Latency
     print("\n[3/4] Running Async Ping-Pong (Round-Trip Latency)...")
     for t in transports:
         # For ping-pong, default count to min(count, 5000) for fast RTT distribution
         pp_count = min(count, 5000)
-        res = asyncio.run(bench_async_pingpong(t, pp_count, payload_size, warmup=max(warmup, 1000), rounds=rounds))
+        res = asyncio.run(
+            bench_async_pingpong(
+                t, pp_count, payload_size, warmup=max(warmup, 1000), rounds=rounds
+            )
+        )
         suite_data["benchmarks"].append(res)
         print(
             f"  - {t:<8}: mean={res['mean_latency_us']:>5.1f}µs | "
@@ -468,9 +488,19 @@ def run_all_benchmarks(
     # 4. Multi-Context Concurrent Fan-In
     print("\n[4/4] Running Context Multi-Worker Fan-In...")
     for num_ctx in [4, 8]:
-        res = asyncio.run(bench_async_context_fanin(count, num_contexts=num_ctx, payload_size=payload_size, warmup=warmup, rounds=rounds))
+        res = asyncio.run(
+            bench_async_context_fanin(
+                count,
+                num_contexts=num_ctx,
+                payload_size=payload_size,
+                warmup=warmup,
+                rounds=rounds,
+            )
+        )
         suite_data["benchmarks"].append(res)
-        print(f"  - {num_ctx} contexts: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)")
+        print(
+            f"  - {num_ctx} contexts: {res['msgs_per_sec']:>10,f} msgs/sec  ({res['avg_latency_us']:>6.1f} µs/msg)"
+        )
 
     print("\n" + "=" * 80 + "\n")
     return suite_data

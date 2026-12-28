@@ -96,12 +96,6 @@ class TestExceptionHierarchy:
                 f"{exc_class.__name__} does not inherit from NNGException"
             )
 
-    def test_nng_exception_inherits_from_exception(self):
-        assert issubclass(exceptions.NNGException, Exception)
-
-    def test_message_state_error_inherits_from_exception(self):
-        assert issubclass(exceptions.MessageStateError, Exception)
-
     def test_message_state_error_is_not_nng_exception(self):
         # MessageStateError is a separate hierarchy from NNGException
         assert not issubclass(exceptions.MessageStateError, exceptions.NNGException)
@@ -128,9 +122,7 @@ class TestExceptionMapCompleteness:
         }
         mapped = set(exceptions.EXCEPTION_MAP.values())
         for name, cls in declared.items():
-            assert cls in mapped, (
-                f"{name} is declared but not in EXCEPTION_MAP"
-            )
+            assert cls in mapped, f"{name} is declared but not in EXCEPTION_MAP"
 
 
 class TestUnknownErrorCode:

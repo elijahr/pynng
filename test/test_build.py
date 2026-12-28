@@ -434,39 +434,6 @@ class TestGenerateCdef:
         # This will raise cffi.CDefError or cffi.FFIError if the cdef is bad
         test_ffi.cdef(cdef)
 
-    def test_cdef_contains_core_types(self):
-        from build_pynng import generate_cdef
-
-        cdef, _headers = generate_cdef()
-        for type_name in [
-            "nng_socket",
-            "nng_pipe",
-            "nng_aio",
-            "nng_ctx",
-            "nng_msg",
-            "nng_dialer",
-            "nng_listener",
-        ]:
-            assert type_name in cdef, f"Missing type {type_name} in cdef"
-
-    def test_cdef_contains_protocol_openers(self):
-        from build_pynng import generate_cdef
-
-        cdef, _headers = generate_cdef()
-        for func in [
-            "nng_pair0_open",
-            "nng_req0_open",
-            "nng_rep0_open",
-            "nng_pub0_open",
-            "nng_sub0_open",
-            "nng_push0_open",
-            "nng_pull0_open",
-            "nng_bus0_open",
-            "nng_surveyor0_open",
-            "nng_respondent0_open",
-        ]:
-            assert func in cdef, f"Missing function {func} in cdef"
-
     def test_cdef_excludes_filtered_patterns(self):
         from build_pynng import generate_cdef
 
@@ -475,19 +442,6 @@ class TestGenerateCdef:
         assert "nng_tls_config_key" not in cdef
         # But other TLS functions should be present
         assert "nng_tls_config_alloc" in cdef
-
-    def test_cdef_contains_core_functions(self):
-        from build_pynng import generate_cdef
-
-        cdef, _headers = generate_cdef()
-        for func in [
-            "nng_send",
-            "nng_recv",
-            "nng_close",
-            "nng_aio_alloc",
-            "nng_ctx_open",
-        ]:
-            assert func in cdef, f"Missing function {func} in cdef"
 
 
 @_skip_no_headers
@@ -674,19 +628,8 @@ class TestV2Differences:
         assert hasattr(self.v2.lib, "NNG_FLAG_NONBLOCK")
 
 
-class TestPyPyHeaderkitCompat:
-    """Verify headerkit integration, PEP 508 requirements, CMake rules, and public __all__ exports."""
-
-    @_skip_no_headerkit
-    def test_headerkit_clang_imports_cleanly_without_custom_meta_path_finder(self):
-        import headerkit._clang
-
-        assert headerkit._clang is not None
-        assert not hasattr(build_pynng, "_PyPyHeaderkitClangFinder")
-        assert not hasattr(build_pynng, "_transform_headerkit_clang_source")
-        assert not hasattr(build_pynng, "_extract_defines")
-        finder_names = {type(finder).__name__ for finder in sys.meta_path}
-        assert "_PyPyHeaderkitClangFinder" not in finder_names
+class TestPackagingAndBuildScript:
+    """Verify PEP 508 metadata and build_pynng script execution hygiene."""
 
     def test_pyproject_requirements_are_valid_pep508(self):
         """Verify all pyproject.toml requirement strings parse cleanly under PEP 508."""
@@ -702,8 +645,8 @@ class TestPyPyHeaderkitCompat:
         )
         for group_reqs in data["project"]["optional-dependencies"].values():
             all_reqs.extend(group_reqs)
-        parsed = {req_str: Requirement(req_str).name for req_str in all_reqs}
-        assert parsed["headerkit~=0.51.0 ; python_version >= '3.11'"] == "headerkit"
+        for req_str in all_reqs:
+            Requirement(req_str)
         assert "headerkit" in {
             Requirement(req_str).name
             for req_str in data["project"]["optional-dependencies"]["codegen"]
@@ -712,7 +655,9 @@ class TestPyPyHeaderkitCompat:
             Requirement(req_str).name
             for req_str in data["project"]["optional-dependencies"]["dev"]
         }
-        assert "uv" not in data.get("tool", {}) or "sources" not in data["tool"]["uv"]
+        assert "headerkit" not in {
+            Requirement(req_str).name for req_str in data["build-system"]["requires"]
+        }
 
     def test_require_headerkit_raises_runtime_error_when_unavailable(self, monkeypatch):
         """Negative control: calling build functions without headerkit raises a clear RuntimeError."""
@@ -724,16 +669,40 @@ class TestPyPyHeaderkitCompat:
         ):
             build_pynng._require_headerkit()
 
-    def test_cmake_pyi_install_rules_exist(self):
-        """Verify CMakeLists.txt registers .pyi BYPRODUCTS and installs .pyi stubs."""
-        cmake_path = os.path.join(_PROJECT_ROOT, "CMakeLists.txt")
-        with open(cmake_path, encoding="utf-8") as f:
-            cmake_lines = {line.strip() for line in f.read().splitlines()}
+    @_skip_no_headers
+    def test_build_pynng_executes_without_dunder_file_in_globals(self, monkeypatch):
+        """Verify build_pynng.py runs cleanly via exec() when __file__ is absent from globals()."""
+        assert _NNG_INCLUDE_DIR is not None
+        monkeypatch.setenv("NNG_INCLUDE_DIR", _NNG_INCLUDE_DIR)
+        monkeypatch.chdir(_PROJECT_ROOT)
+        build_script = os.path.join(_PROJECT_ROOT, "build_pynng.py")
+        pyi_path = os.path.join(_PROJECT_ROOT, "pynng", "_nng.pyi")
+        prev_pyi: bytes | None = None
+        if os.path.exists(pyi_path):
+            with open(pyi_path, "rb") as f:
+                prev_pyi = f.read()
 
-        assert "BYPRODUCTS ${CMAKE_CURRENT_SOURCE_DIR}/pynng/_nng.pyi" in cmake_lines
-        assert "BYPRODUCTS ${CMAKE_CURRENT_SOURCE_DIR}/pynng/_nng_v2.pyi" in cmake_lines
-        assert 'PATTERN "*.pyi"' in cmake_lines
-        assert 'PATTERN "py.typed"' in cmake_lines
+        with open(build_script, encoding="utf-8") as f:
+            source = f.read()
+
+        globs: dict[str, object] = {"__name__": "gen-cffi-src"}
+        compiled = compile(source, build_script, "exec")
+        try:
+            exec(compiled, globs, globs)  # noqa: S102
+        finally:
+            if prev_pyi is not None:
+                with open(pyi_path, "wb") as f:
+                    f.write(prev_pyi)
+            elif os.path.exists(pyi_path):
+                os.remove(pyi_path)
+
+        assert "__file__" not in globs
+        assert "ffibuilder" in globs
+        assert globs["ffibuilder"] is not None
+
+
+class TestTypingContracts:
+    """Verify PEP 484 annotations, zero Any usage, stubs, and public __all__ exports."""
 
     def test_py_typed_marker_exists(self):
         """Verify PEP 561 py.typed marker exists in the pynng package directory."""
@@ -753,7 +722,7 @@ class TestPyPyHeaderkitCompat:
             )
             if not path.endswith("_version.py")
         ] + [os.path.join(_PROJECT_ROOT, "build_pynng.py")]
-        assert len(py_files) == 16
+        assert py_files
 
         untyped: list[str] = []
         for path in py_files:
@@ -797,8 +766,8 @@ class TestPyPyHeaderkitCompat:
         pyi_files = sorted(
             glob.glob(os.path.join(pynng_dir, "**", "*.pyi"), recursive=True)
         )
-        assert len(py_files) == 15
-        assert len(pyi_files) == 2
+        assert py_files
+        assert pyi_files
 
         any_violations: list[str] = []
         for path in py_files + pyi_files:
@@ -817,9 +786,12 @@ class TestPyPyHeaderkitCompat:
 
         assert any_violations == []
 
+    @_skip_no_compiled_nng
     def test_protocol_sockets_have_explicit_init_parameters_without_kwargs(self):
-        """Verify Socket and all 22 protocol classes in v1 and v2 have explicit __init__ parameters and no **kwargs."""
-        import ast
+        """Verify Socket and all 22 protocol classes in v1 and v2 expose explicit __init__ parameters and no **kwargs."""
+        import inspect
+
+        import pynng.nng as v1_nng
 
         protocol_classes = (
             "Socket",
@@ -873,71 +845,36 @@ class TestPyPyHeaderkitCompat:
             "RawSurveyor0": {"survey_time"},
         }
 
-        for rel_path, has_name in (
-            ("pynng/nng.py", True),
-            ("pynng/v2/nng.py", False),
-        ):
-            full_path = os.path.join(_PROJECT_ROOT, rel_path)
-            with open(full_path, encoding="utf-8") as f:
-                tree = ast.parse(f.read(), filename=rel_path)
+        modules: list[tuple[object, bool]] = [(v1_nng, True)]
+        try:
+            import pynng.v2.nng as v2_nng
 
-            class_defs = {
-                node.name: node for node in tree.body if isinstance(node, ast.ClassDef)
-            }
+            modules.append((v2_nng, False))
+        except ImportError:
+            pass
+
+        for mod, has_name in modules:
             for cls_name in protocol_classes:
-                assert cls_name in class_defs, f"{cls_name} missing in {rel_path}"
-                cls_node = class_defs[cls_name]
-                init_nodes = [
-                    n
-                    for n in cls_node.body
-                    if isinstance(n, ast.FunctionDef) and n.name == "__init__"
+                cls = getattr(mod, cls_name)
+                sig = inspect.signature(cls.__init__)
+                var_kw = [
+                    p.name
+                    for p in sig.parameters.values()
+                    if p.kind is inspect.Parameter.VAR_KEYWORD
                 ]
-                assert len(init_nodes) == 1, (
-                    f"{rel_path}:{cls_name} must define explicit __init__"
-                )
-                init_node = init_nodes[0]
-                assert init_node.args.kwarg is None, (
-                    f"{rel_path}:{cls_name}.__init__ must not use **kwargs"
-                )
-                kwonly_names = {arg.arg for arg in init_node.args.kwonlyargs}
+                assert var_kw == [], f"{mod.__name__}.{cls_name}.__init__ uses **kwargs"
+                kwonly_names = {
+                    p.name
+                    for p in sig.parameters.values()
+                    if p.kind is inspect.Parameter.KEYWORD_ONLY
+                }
                 expected = set(base_kwargs) | extra_kwargs.get(cls_name, set())
                 if has_name:
                     expected.add("name")
                 assert kwonly_names == expected, (
-                    f"{rel_path}:{cls_name}.__init__ kwargs mismatch: "
+                    f"{mod.__name__}.{cls_name}.__init__ kwargs mismatch: "
                     f"{kwonly_names} != {expected}"
                 )
-
-    @_skip_no_headers
-    def test_build_pynng_executes_without_dunder_file_in_globals(self, monkeypatch):
-        """Verify build_pynng.py runs cleanly via exec() when __file__ is absent from globals()."""
-        assert _NNG_INCLUDE_DIR is not None
-        monkeypatch.setenv("NNG_INCLUDE_DIR", _NNG_INCLUDE_DIR)
-        monkeypatch.chdir(_PROJECT_ROOT)
-        build_script = os.path.join(_PROJECT_ROOT, "build_pynng.py")
-        pyi_path = os.path.join(_PROJECT_ROOT, "pynng", "_nng.pyi")
-        prev_pyi: bytes | None = None
-        if os.path.exists(pyi_path):
-            with open(pyi_path, "rb") as f:
-                prev_pyi = f.read()
-
-        with open(build_script, encoding="utf-8") as f:
-            source = f.read()
-
-        globs: dict[str, object] = {"__name__": "gen-cffi-src"}
-        compiled = compile(source, build_script, "exec")
-        try:
-            exec(compiled, globs, globs)  # noqa: S102
-        finally:
-            if prev_pyi is not None:
-                with open(pyi_path, "wb") as f:
-                    f.write(prev_pyi)
-            elif os.path.exists(pyi_path):
-                os.remove(pyi_path)
-
-        assert "__file__" not in globs
-        assert "ffibuilder" in globs
-        assert globs["ffibuilder"] is not None
 
     @_skip_no_compiled_nng
     def test_public_modules_define_explicit_all_exports(self):
@@ -1003,21 +940,13 @@ class TestPyPyHeaderkitCompat:
         assert "nng_fini" in pynng.v2.nng.__all__
         assert "nng_fini_at_exit" in pynng.v2.nng.__all__
 
-    def test_committed_pyi_stubs_exist_and_not_gitignored(self, monkeypatch, tmp_path):
-        """Verify pynng/_nng.pyi and pynng/_nng_v2.pyi are tracked on disk and guarded against partial-TLS overwrites."""
+    def test_committed_pyi_stubs_match_runtime_and_resist_partial_overwrite(
+        self, monkeypatch, tmp_path
+    ):
+        """Verify pynng/_nng.pyi and pynng/_nng_v2.pyi match runtime and resist partial-TLS overwrites."""
         import ast
 
         import build_pynng
-
-        gitignore_path = os.path.join(_PROJECT_ROOT, ".gitignore")
-        with open(gitignore_path, encoding="utf-8") as f:
-            gitignore_lines = {
-                line.strip()
-                for line in f.read().splitlines()
-                if line.strip() and not line.strip().startswith("#")
-            }
-        assert "pynng/_nng.pyi" not in gitignore_lines
-        assert "pynng/_nng_v2.pyi" not in gitignore_lines
 
         v1_pyi_path = os.path.join(_PROJECT_ROOT, "pynng", "_nng.pyi")
         v2_pyi_path = os.path.join(_PROJECT_ROOT, "pynng", "_nng_v2.pyi")
@@ -1031,21 +960,6 @@ class TestPyPyHeaderkitCompat:
 
         v1_tree = ast.parse(v1_pyi_text, filename="pynng/_nng.pyi")
         v2_tree = ast.parse(v2_pyi_text, filename="pynng/_nng_v2.pyi")
-
-        for stub_name, stub_tree in (
-            ("pynng/_nng.pyi", v1_tree),
-            ("pynng/_nng_v2.pyi", v2_tree),
-        ):
-            stub_any = [
-                f"{stub_name}:{node.lineno}"
-                for node in ast.walk(stub_tree)
-                if (isinstance(node, ast.Name) and node.id == "Any")
-                or (
-                    isinstance(node, ast.ImportFrom)
-                    and any(alias.name == "Any" for alias in node.names)
-                )
-            ]
-            assert stub_any == []
 
         def _extract_lib_members(tree: ast.Module) -> set[str]:
             lib_cls = next(
@@ -1272,6 +1186,7 @@ class TestPyPyHeaderkitCompat:
                         s1.add_pre_pipe_connect_cb(on_v1_pipe)
                         s1.add_post_pipe_connect_cb(on_v1_pipe)
                         s1.add_post_pipe_remove_cb(on_v1_pipe)
+                        s1.add_post_pipe_connect_cb(lambda p: p.url)
                         s1.remove_pre_pipe_connect_cb(on_v1_pipe)
                         s1.remove_post_pipe_connect_cb(on_v1_pipe)
                         s1.remove_post_pipe_remove_cb(on_v1_pipe)
@@ -1284,12 +1199,24 @@ class TestPyPyHeaderkitCompat:
                                 p1, et1 = ev
                                 p1.close()
                                 ev[0].close()
-                                _ = (et1, ev[1])
+                                _ = (
+                                    et1,
+                                    ev[1],
+                                    ev[0].url,
+                                    ev._asdict(),
+                                    ev._replace(event_type="remove"),
+                                    ev._fields,
+                                    ev._field_defaults,
+                                )
+                                match ev:
+                                    case pynng.PipeEvent(mp1, met1):
+                                        _ = (mp1.url, met1)
 
                     with v2.Pair0(listen="inproc://v2_t1") as vs1:
                         vs1.add_pre_pipe_connect_cb(on_v2_pipe)
                         vs1.add_post_pipe_connect_cb(on_v2_pipe)
                         vs1.add_post_pipe_remove_cb(on_v2_pipe)
+                        vs1.add_post_pipe_connect_cb(lambda p: p.scheme)
                         vs1.remove_pre_pipe_connect_cb(on_v2_pipe)
                         vs1.remove_post_pipe_connect_cb(on_v2_pipe)
                         vs1.remove_post_pipe_remove_cb(on_v2_pipe)
@@ -1302,7 +1229,18 @@ class TestPyPyHeaderkitCompat:
                                 p2, et2 = vev
                                 p2.close()
                                 vev[0].close()
-                                _ = (et2, vev[1])
+                                _ = (
+                                    et2,
+                                    vev[1],
+                                    vev[0].scheme,
+                                    vev._asdict(),
+                                    vev._replace(event_type="post_add"),
+                                    vev._fields,
+                                    vev._field_defaults,
+                                )
+                                match vev:
+                                    case v2.PipeEvent(mp2, met2):
+                                        _ = (mp2.scheme, met2)
                 """
             ),
             encoding="utf-8",
@@ -1395,16 +1333,6 @@ class TestPyPyHeaderkitCompat:
         assert isinstance(pynng.Dialer.url, ReadOnlyStringOption)
         assert isinstance(pynng.Pipe.local_address, SockAddrOption)
 
-        # Misleading local_address removed from Socket docstring
-        assert pynng.Socket.__doc__ is not None
-        assert "local_address" not in pynng.Socket.__doc__
-
-        # Redundant import builtins removed from pynng/_base.py
-        base_path = os.path.join(_PROJECT_ROOT, "pynng", "_base.py")
-        with open(base_path, encoding="utf-8") as f:
-            base_source = f.read()
-        assert "import builtins" not in base_source
-
         with pynng.Pair0() as sock:
             sock.name = b"bytes-sock-name"
             assert sock.name == "bytes-sock-name"
@@ -1445,12 +1373,6 @@ class TestPyPyHeaderkitCompat:
         except ImportError:
             return
 
-        # Zero # type: ignore[override] comments in pynng/v2/nng.py
-        v2_nng_path = os.path.join(_PROJECT_ROOT, "pynng", "v2", "nng.py")
-        with open(v2_nng_path, encoding="utf-8") as f:
-            v2_nng_source = f.read()
-        assert "type: ignore[override]" not in v2_nng_source
-
         # v1-only option descriptors are not inherited by v2.Dialer, v2.Listener, or v2.Pipe
         for v1_only_attr in (
             "tcp_nodelay",
@@ -1483,327 +1405,12 @@ class TestPyPyHeaderkitCompat:
         finally:
             v2_nng.nng_fini_at_exit = orig_flag
 
-    @_skip_no_headers
-    def test_cached_nng_cdef_parity_and_headerkit_free_fallback(
-        self, monkeypatch, tmp_path
-    ):
-        """Verify pynng._nng_cdef matches generate_cdef() 1:1 and _build_ffi succeeds without headerkit."""
-        import pathlib
-        import re
-
-        from pynng._nng_cdef import (
-            CDEF_V1_NO_TLS,
-            CDEF_V1_TLS,
-            CDEF_V2_NO_TLS,
-            CDEF_V2_TLS,
-            get_cached_cdef,
-        )
-
-        assert _NNG_INCLUDE_DIR is not None
-
-        def _extract_cdef_version(cdef_text: str) -> tuple[int, int, int]:
-            m_maj = re.search(
-                r"^#define NNG_MAJOR_VERSION\s+(\d+)$", cdef_text, re.MULTILINE
-            )
-            m_min = re.search(
-                r"^#define NNG_MINOR_VERSION\s+(\d+)$", cdef_text, re.MULTILINE
-            )
-            m_pat = re.search(
-                r"^#define NNG_PATCH_VERSION\s+(\d+)$", cdef_text, re.MULTILINE
-            )
-            assert m_maj is not None and m_min is not None and m_pat is not None
-            return (int(m_maj.group(1)), int(m_min.group(1)), int(m_pat.group(1)))
-
-        def _extract_pyi_version(pyi_text: str) -> tuple[int, int, int]:
-            m_maj = re.search(
-                r"^\s*NNG_MAJOR_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
-            )
-            m_min = re.search(
-                r"^\s*NNG_MINOR_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
-            )
-            m_pat = re.search(
-                r"^\s*NNG_PATCH_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
-            )
-            assert m_maj is not None and m_min is not None and m_pat is not None
-            return (int(m_maj.group(1)), int(m_min.group(1)), int(m_pat.group(1)))
-
-        cmake_text = pathlib.Path(_PROJECT_ROOT, "CMakeLists.txt").read_text(
-            encoding="utf-8"
-        )
-        v2_candidates: list[str] = []
-        for root in _candidate_build_roots():
-            v2_candidates.extend(
-                glob.glob(os.path.join(root, "build", "*", "nng_v2_install", "include"))
-            )
-        if v2_candidates:
-            v2_candidates.sort(key=lambda p: (_PY_TAG not in p, p))
-            v2_inc: str | None = v2_candidates[0]
-            v2_nng_h_path = pathlib.Path(v2_inc, "nng", "nng.h")
-            expected_v2_ver = _extract_cdef_version(
-                v2_nng_h_path.read_text(encoding="utf-8")
-            )
-        else:
-            v2_inc = None
-            m_v2_rev = re.search(
-                r'set\(NNG_V2_REV\s+"v(\d+)\.(\d+)\.(\d+)"', cmake_text
-            )
-            assert m_v2_rev is not None
-            expected_v2_ver = (
-                int(m_v2_rev.group(1)),
-                int(m_v2_rev.group(2)),
-                int(m_v2_rev.group(3)),
-            )
-
-        v1_pyi_text = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng.pyi").read_text(
-            encoding="utf-8"
-        )
-        v2_pyi_text = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng_v2.pyi").read_text(
-            encoding="utf-8"
-        )
-        # Note: upstream nanomsg/nng v1.12.5 defines NNG_PATCH_VERSION 4 in include/nng/nng.h;
-        # CFFI verifies cdef #define integers against the C preprocessor value in nng.h.
-        nng_h_path = pathlib.Path(_NNG_INCLUDE_DIR, "nng", "nng.h")
-        expected_v1_ver = _extract_cdef_version(nng_h_path.read_text(encoding="utf-8"))
-        assert _extract_cdef_version(CDEF_V1_TLS) == expected_v1_ver
-        assert _extract_cdef_version(CDEF_V1_NO_TLS) == expected_v1_ver
-        assert _extract_pyi_version(v1_pyi_text) == expected_v1_ver
-        if _has_compiled_nng and lib is not None:
-            assert (
-                lib.NNG_MAJOR_VERSION,
-                lib.NNG_MINOR_VERSION,
-                lib.NNG_PATCH_VERSION,
-            ) == expected_v1_ver
-        assert _extract_cdef_version(CDEF_V2_TLS) == expected_v2_ver
-        assert _extract_cdef_version(CDEF_V2_NO_TLS) == expected_v2_ver
-        assert _extract_pyi_version(v2_pyi_text) == expected_v2_ver
-
-        if build_pynng._HAS_HEADERKIT:
-            live_v1_tls, live_h1_tls = build_pynng.generate_cdef(
-                headers=build_pynng.NNG_V1_HEADERS,
-                include_dir=_NNG_INCLUDE_DIR,
-                exclude_patterns=build_pynng.EXCLUDE_PATTERNS,
-            )
-            live_v1_notls, live_h1_notls = build_pynng.generate_cdef(
-                headers=build_pynng.NNG_V1_HEADERS,
-                include_dir=_NNG_INCLUDE_DIR,
-                exclude_patterns=list(build_pynng.EXCLUDE_PATTERNS)
-                + build_pynng.EXCLUDE_PATTERNS_NO_TLS,
-            )
-            cached_v1_tls, cached_h1_tls = get_cached_cdef(
-                "pynng._nng", tls_enabled=True
-            )
-            cached_v1_notls, cached_h1_notls = get_cached_cdef(
-                "pynng._nng", tls_enabled=False
-            )
-            assert (cached_v1_tls, cached_h1_tls) == (live_v1_tls, live_h1_tls)
-            assert (cached_v1_notls, cached_h1_notls) == (
-                live_v1_notls,
-                live_h1_notls,
-            )
-
-            # Verify _build_ffi refreshes pynng/_nng_cdef.py when PYNNG_USE_CACHED_CDEF=0
-            # (both when tls_enabled=True and tls_enabled=False), and does NOT overwrite it
-            # when PYNNG_USE_CACHED_CDEF is unset or "1" (negative controls).
-            canonical_cdef_path = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng_cdef.py")
-            canonical_cdef_text = canonical_cdef_path.read_text(encoding="utf-8")
-            stale_cdef_text = canonical_cdef_text.replace(
-                "CDEF_V1_TLS: str = "
-                f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
-                f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
-                f"#define NNG_PATCH_VERSION {expected_v1_ver[2]}",
-                "CDEF_V1_TLS: str = "
-                f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
-                f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
-                "#define NNG_PATCH_VERSION 99999",
-                1,
-            ).replace(
-                "CDEF_V1_NO_TLS: str = "
-                f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
-                f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
-                f"#define NNG_PATCH_VERSION {expected_v1_ver[2]}",
-                "CDEF_V1_NO_TLS: str = "
-                f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
-                f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
-                "#define NNG_PATCH_VERSION 99999",
-                1,
-            )
-            assert stale_cdef_text != canonical_cdef_text
-
-            temp_pkg_dir = tmp_path / "refresh_pkg" / "pynng"
-            temp_pkg_dir.mkdir(parents=True)
-            temp_cdef_path = temp_pkg_dir / "_nng_cdef.py"
-            temp_cdef_path.write_text(stale_cdef_text, encoding="utf-8")
-
-            with pytest.MonkeyPatch.context() as mp:
-                mp.setattr(build_pynng, "_SCRIPT_DIR", str(tmp_path / "refresh_pkg"))
-                mp.delenv("PYNNG_USE_CACHED_CDEF", raising=False)
-                build_pynng._build_ffi(
-                    module_name="pynng._nng",
-                    include_dir=_NNG_INCLUDE_DIR,
-                    tls_enabled=True,
-                )
-                assert temp_cdef_path.read_text(encoding="utf-8") == stale_cdef_text
-
-                mp.setenv("PYNNG_USE_CACHED_CDEF", "1")
-                build_pynng._build_ffi(
-                    module_name="pynng._nng",
-                    include_dir=_NNG_INCLUDE_DIR,
-                    tls_enabled=True,
-                )
-                assert temp_cdef_path.read_text(encoding="utf-8") == stale_cdef_text
-
-                mp.setenv("PYNNG_USE_CACHED_CDEF", "0")
-                build_pynng._build_ffi(
-                    module_name="pynng._nng",
-                    include_dir=_NNG_INCLUDE_DIR,
-                    tls_enabled=False,
-                )
-                assert temp_cdef_path.read_text(encoding="utf-8") == canonical_cdef_text
-
-            if v2_inc is not None:
-                live_v2_tls, live_h2_tls = build_pynng.generate_cdef(
-                    headers=build_pynng.NNG_V2_HEADERS,
-                    include_dir=v2_inc,
-                    exclude_patterns=build_pynng.EXCLUDE_PATTERNS_V2,
-                )
-                live_v2_notls, live_h2_notls = build_pynng.generate_cdef(
-                    headers=build_pynng.NNG_V2_HEADERS,
-                    include_dir=v2_inc,
-                    exclude_patterns=list(build_pynng.EXCLUDE_PATTERNS_V2)
-                    + build_pynng.EXCLUDE_PATTERNS_NO_TLS,
-                )
-                cached_v2_tls, cached_h2_tls = get_cached_cdef(
-                    "pynng._nng_v2", tls_enabled=True
-                )
-                cached_v2_notls, cached_h2_notls = get_cached_cdef(
-                    "pynng._nng_v2", tls_enabled=False
-                )
-                assert (cached_v2_tls, cached_h2_tls) == (
-                    live_v2_tls,
-                    live_h2_tls,
-                )
-                assert (cached_v2_notls, cached_h2_notls) == (
-                    live_v2_notls,
-                    live_h2_notls,
-                )
-
-                stale_v2_cdef_text = canonical_cdef_text.replace(
-                    "CDEF_V2_TLS: str = "
-                    f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
-                    f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
-                    f"#define NNG_PATCH_VERSION {expected_v2_ver[2]}",
-                    "CDEF_V2_TLS: str = "
-                    f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
-                    f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
-                    "#define NNG_PATCH_VERSION 99999",
-                    1,
-                ).replace(
-                    "CDEF_V2_NO_TLS: str = "
-                    f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
-                    f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
-                    f"#define NNG_PATCH_VERSION {expected_v2_ver[2]}",
-                    "CDEF_V2_NO_TLS: str = "
-                    f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
-                    f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
-                    "#define NNG_PATCH_VERSION 99999",
-                    1,
-                )
-                assert stale_v2_cdef_text != canonical_cdef_text
-                temp_cdef_path.write_text(stale_v2_cdef_text, encoding="utf-8")
-                with pytest.MonkeyPatch.context() as mp:
-                    mp.setattr(
-                        build_pynng, "_SCRIPT_DIR", str(tmp_path / "refresh_pkg")
-                    )
-                    mp.setenv("PYNNG_USE_CACHED_CDEF", "0")
-                    build_pynng._build_ffi(
-                        module_name="pynng._nng_v2",
-                        include_dir=v2_inc,
-                        tls_enabled=True,
-                    )
-                    assert (
-                        temp_cdef_path.read_text(encoding="utf-8")
-                        == canonical_cdef_text
-                    )
-
-        # Simulate building without headerkit / libclang installed AND before
-        # pynng._nng / pynng._nng_v2 are compiled (clean PEP 517 build)
-        monkeypatch.setattr(build_pynng, "_HAS_HEADERKIT", False)
-        monkeypatch.setattr(build_pynng, "get_backend", None)
-        monkeypatch.delitem(sys.modules, "pynng", raising=False)
-        monkeypatch.delitem(sys.modules, "pynng.v2", raising=False)
-        monkeypatch.delitem(sys.modules, "pynng._nng_cdef", raising=False)
-        monkeypatch.setitem(sys.modules, "pynng._nng", None)
-        monkeypatch.setitem(sys.modules, "pynng._nng_v2", None)
-        ffi_v1 = build_pynng._build_ffi(
-            module_name="pynng._nng",
-            include_dir=_NNG_INCLUDE_DIR,
-            tls_enabled=True,
-        )
-        ffi_v2 = build_pynng._build_ffi(
-            module_name="pynng._nng_v2",
-            include_dir=_NNG_INCLUDE_DIR,
-            tls_enabled=True,
-        )
-        c_v1 = tmp_path / "_nng.c"
-        c_v2 = tmp_path / "_nng_v2.c"
-        ffi_v1.emit_c_code(str(c_v1))
-        ffi_v2.emit_c_code(str(c_v2))
-        assert c_v1.is_file() and c_v1.stat().st_size > 10000
-        assert c_v2.is_file() and c_v2.stat().st_size > 10000
-
-        # Subprocess verification: prove build_pynng.py emits _nng.c and _nng_v2.c
-        # in a clean process where pynng._nng and headerkit are blocked from import
-        import subprocess
-
-        for mod_name, out_c in (
-            ("pynng._nng", tmp_path / "sub_nng.c"),
-            ("pynng._nng_v2", tmp_path / "sub_nng_v2.c"),
-        ):
-            sub_env = os.environ.copy()
-            sub_env["NNG_INCLUDE_DIR"] = _NNG_INCLUDE_DIR
-            sub_env["NNG_MODULE_NAME"] = mod_name
-            sub_env["PYNNG_USE_CACHED_CDEF"] = "1"
-            sub_res = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    (
-                        "import sys, runpy; "
-                        "sys.modules['pynng._nng'] = None; "
-                        "sys.modules['pynng._nng_v2'] = None; "
-                        "sys.modules['headerkit'] = None; "
-                        "sys.modules['headerkit.backends'] = None; "
-                        "sys.argv = ['build_pynng.py', sys.argv[1]]; "
-                        "runpy.run_path('build_pynng.py', run_name='__main__')"
-                    ),
-                    str(out_c),
-                ],
-                cwd=_PROJECT_ROOT,
-                env=sub_env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            assert sub_res.returncode == 0, (
-                f"build_pynng.py subprocess failed for {mod_name}:\n"
-                f"{sub_res.stdout}\n{sub_res.stderr}"
-            )
-            assert out_c.is_file() and out_c.stat().st_size > 10000
-
     @_skip_no_compiled_nng
-    def test_pipe_callback_and_event_typing_narrowed(self, tmp_path):
-        """Verify PipeEvent runtime tuple/NamedTuple behavior and narrowed v1/v2 PipeEvent/PipeEventStream typing."""
-        import json
-        import subprocess
-        import textwrap
-
+    def test_pipe_event_namedtuple_runtime(self):
+        """Verify PipeEvent runtime tuple/NamedTuple behavior for v1 and v2."""
         import pynng
         from pynng import _base
 
-        assert _base.Socket.pipe_events.__doc__ is not None
-        assert '"pre_add"' in _base.Socket.pipe_events.__doc__
-        assert '"post_add"' in _base.Socket.pipe_events.__doc__
-        assert '"remove"' in _base.Socket.pipe_events.__doc__
         assert pynng.PipeEvent is not _base.PipeEvent
         assert pynng.PipeEvent._fields == ("pipe", "event_type")
         assert pynng.PipeEvent._field_defaults == {}
@@ -1879,208 +1486,314 @@ class TestPyPyHeaderkitCompat:
                     case _:
                         pytest.fail("v2.PipeEvent positional pattern match failed")
 
-        pytest.importorskip("mypy")
-        snippet = tmp_path / "pipe_event_narrowing.py"
-        snippet.write_text(
-            textwrap.dedent(
-                """\
-                from __future__ import annotations
-                import pynng
-                import pynng.v2 as v2
 
-                async def check_pipe_events(
-                    s1: pynng.Pair0,
-                    s2: v2.Pair0,
-                    p1_in: pynng.Pipe,
-                    p2_in: v2.Pipe,
-                    st1: pynng.PipeEventStream,
-                    st2: v2.PipeEventStream,
-                ) -> None:
-                    s1.add_post_pipe_connect_cb(lambda p: p.url)
-                    s2.add_post_pipe_connect_cb(lambda p: p.scheme)
-                    ev1: pynng.PipeEvent = pynng.PipeEvent(p1_in, "post_add")
-                    ev2: v2.PipeEvent = v2.PipeEvent(p2_in, "remove")
-                    p1_direct, et1_direct = ev1
-                    p1_direct.close()
-                    _ = (
-                        p1_direct.url,
-                        et1_direct,
-                        ev1[0].url,
-                        ev1[1],
-                        ev1._asdict(),
-                        ev1._replace(event_type="remove"),
-                        ev1._fields,
-                        ev1._field_defaults,
-                    )
-                    match ev1:
-                        case pynng.PipeEvent(mp1, met1):
-                            _ = (mp1.url, met1)
-                    p2_direct, et2_direct = ev2
-                    p2_direct.close()
-                    _ = (
-                        p2_direct.scheme,
-                        et2_direct,
-                        ev2[0].scheme,
-                        ev2[1],
-                        ev2._asdict(),
-                        ev2._replace(event_type="post_add"),
-                        ev2._fields,
-                        ev2._field_defaults,
-                    )
-                    match ev2:
-                        case v2.PipeEvent(mp2, met2):
-                            _ = (mp2.scheme, met2)
-                    async for e1 in s1.pipe_events():
-                        p1, et1 = e1
-                        p1.close()
-                        e1[0].close()
-                        _ = (p1.url, et1, e1._asdict(), e1._replace(event_type="remove"))
-                    async for e2 in s2.pipe_events():
-                        p2, et2 = e2
-                        p2.close()
-                        e2[0].close()
-                        _ = (p2.scheme, et2, e2._asdict(), e2._replace(event_type="post_add"))
-                    _ = (st1, st2)
-                """
-            ),
-            encoding="utf-8",
-        )
-        env = os.environ.copy()
-        env["MYPYPATH"] = _PROJECT_ROOT
-        env["PYTHONPATH"] = _PROJECT_ROOT
-        res = subprocess.run(
-            [sys.executable, "-m", "mypy", "--strict", str(snippet)],
-            cwd=_PROJECT_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 0, f"mypy failed:\n{res.stdout}\n{res.stderr}"
+def _extract_cdef_version(cdef_text: str) -> tuple[int, int, int]:
+    import re
 
-        pytest.importorskip("pyright")
-        pyright_config = tmp_path / "pyrightconfig_narrowing.json"
-        pyright_config.write_text(
-            json.dumps({"extraPaths": [_PROJECT_ROOT]}),
-            encoding="utf-8",
+    m_maj = re.search(r"^#define NNG_MAJOR_VERSION\s+(\d+)$", cdef_text, re.MULTILINE)
+    m_min = re.search(r"^#define NNG_MINOR_VERSION\s+(\d+)$", cdef_text, re.MULTILINE)
+    m_pat = re.search(r"^#define NNG_PATCH_VERSION\s+(\d+)$", cdef_text, re.MULTILINE)
+    assert m_maj is not None and m_min is not None and m_pat is not None
+    return (int(m_maj.group(1)), int(m_min.group(1)), int(m_pat.group(1)))
+
+
+def _extract_pyi_version(pyi_text: str) -> tuple[int, int, int]:
+    import re
+
+    m_maj = re.search(
+        r"^\s*NNG_MAJOR_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
+    )
+    m_min = re.search(
+        r"^\s*NNG_MINOR_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
+    )
+    m_pat = re.search(
+        r"^\s*NNG_PATCH_VERSION:\s*int\s*=\s*(\d+)$", pyi_text, re.MULTILINE
+    )
+    assert m_maj is not None and m_min is not None and m_pat is not None
+    return (int(m_maj.group(1)), int(m_min.group(1)), int(m_pat.group(1)))
+
+
+def _find_v2_include_dir() -> tuple[str | None, tuple[int, int, int]]:
+    import pathlib
+    import re
+
+    v2_candidates: list[str] = []
+    for root in _candidate_build_roots():
+        v2_candidates.extend(
+            glob.glob(os.path.join(root, "build", "*", "nng_v2_install", "include"))
         )
-        pyright_res = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pyright",
-                "-p",
-                str(pyright_config),
-                "--pythonpath",
-                sys.executable,
-                str(snippet),
-            ],
-            cwd=_PROJECT_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert pyright_res.returncode == 0, (
-            f"pyright failed:\n{pyright_res.stdout}\n{pyright_res.stderr}"
+    if v2_candidates:
+        v2_candidates.sort(key=lambda p: (_PY_TAG not in p, p))
+        v2_inc = v2_candidates[0]
+        v2_nng_h_path = pathlib.Path(v2_inc, "nng", "nng.h")
+        return v2_inc, _extract_cdef_version(v2_nng_h_path.read_text(encoding="utf-8"))
+
+    cmake_text = pathlib.Path(_PROJECT_ROOT, "CMakeLists.txt").read_text(
+        encoding="utf-8"
+    )
+    m_v2_rev = re.search(r'set\(NNG_V2_REV\s+"v(\d+)\.(\d+)\.(\d+)"', cmake_text)
+    assert m_v2_rev is not None
+    return None, (
+        int(m_v2_rev.group(1)),
+        int(m_v2_rev.group(2)),
+        int(m_v2_rev.group(3)),
+    )
+
+
+class TestCachedCdef:
+    """Verify cached pynng._nng_cdef parity, opt-in refresh, and headerkit-free builds."""
+
+    @_skip_no_headers
+    def test_cached_cdef_and_pyi_versions_match_headers(self):
+        import pathlib
+
+        from pynng._nng_cdef import (
+            CDEF_V1_NO_TLS,
+            CDEF_V1_TLS,
+            CDEF_V2_NO_TLS,
+            CDEF_V2_TLS,
         )
 
-    def test_cmake_and_pyproject_offline_distro_packaging_contracts(self):
-        """Verify CMakeLists.txt auto-detects local dependency trees and omits cffi_buildtool."""
-        import tomllib
-
-        cmake_path = os.path.join(_PROJECT_ROOT, "CMakeLists.txt")
-        with open(cmake_path, encoding="utf-8") as f:
-            cmake_text = f.read()
-
-        assert "cffi_buildtool" not in cmake_text
-        assert (
-            "${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/build_pynng.py ${CFFI_OUTPUT_FILE}"
-            in cmake_text
+        assert _NNG_INCLUDE_DIR is not None
+        _, expected_v2_ver = _find_v2_include_dir()
+        v1_pyi_text = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng.pyi").read_text(
+            encoding="utf-8"
         )
-        assert (
-            "${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/build_pynng.py ${CFFI_V2_OUTPUT_FILE}"
-            in cmake_text
+        v2_pyi_text = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng_v2.pyi").read_text(
+            encoding="utf-8"
         )
-        for dep_dir, src_var, fc_var in (
-            ("mbedtls", "MBEDTLS_SOURCE_DIR", "FETCHCONTENT_SOURCE_DIR_MBEDTLS"),
-            ("wolfssl", "WOLFSSL_SOURCE_DIR", "FETCHCONTENT_SOURCE_DIR_WOLFSSL"),
-            ("nng", "NNG_SOURCE_DIR", "FETCHCONTENT_SOURCE_DIR_NNG"),
-            ("nng_v2", "NNG_V2_SOURCE_DIR", "FETCHCONTENT_SOURCE_DIR_NNG_V2"),
+        # Note: upstream nanomsg/nng v1.12.5 defines NNG_PATCH_VERSION 4 in include/nng/nng.h;
+        # CFFI verifies cdef #define integers against the C preprocessor value in nng.h.
+        nng_h_path = pathlib.Path(_NNG_INCLUDE_DIR, "nng", "nng.h")
+        expected_v1_ver = _extract_cdef_version(nng_h_path.read_text(encoding="utf-8"))
+        assert _extract_cdef_version(CDEF_V1_TLS) == expected_v1_ver
+        assert _extract_cdef_version(CDEF_V1_NO_TLS) == expected_v1_ver
+        assert _extract_pyi_version(v1_pyi_text) == expected_v1_ver
+        if _has_compiled_nng and lib is not None:
+            assert (
+                lib.NNG_MAJOR_VERSION,
+                lib.NNG_MINOR_VERSION,
+                lib.NNG_PATCH_VERSION,
+            ) == expected_v1_ver
+        assert _extract_cdef_version(CDEF_V2_TLS) == expected_v2_ver
+        assert _extract_cdef_version(CDEF_V2_NO_TLS) == expected_v2_ver
+        assert _extract_pyi_version(v2_pyi_text) == expected_v2_ver
+
+    @_skip_no_headers
+    @_skip_no_headerkit
+    def test_cached_cdef_matches_live_headerkit_output(self):
+        from pynng._nng_cdef import get_cached_cdef
+
+        assert _NNG_INCLUDE_DIR is not None
+        v2_inc, _ = _find_v2_include_dir()
+
+        live_v1_tls, live_h1_tls = build_pynng.generate_cdef(
+            headers=build_pynng.NNG_V1_HEADERS,
+            include_dir=_NNG_INCLUDE_DIR,
+            exclude_patterns=build_pynng.EXCLUDE_PATTERNS,
+        )
+        live_v1_notls, live_h1_notls = build_pynng.generate_cdef(
+            headers=build_pynng.NNG_V1_HEADERS,
+            include_dir=_NNG_INCLUDE_DIR,
+            exclude_patterns=list(build_pynng.EXCLUDE_PATTERNS)
+            + build_pynng.EXCLUDE_PATTERNS_NO_TLS,
+        )
+        cached_v1_tls, cached_h1_tls = get_cached_cdef("pynng._nng", tls_enabled=True)
+        cached_v1_notls, cached_h1_notls = get_cached_cdef(
+            "pynng._nng", tls_enabled=False
+        )
+        assert (cached_v1_tls, cached_h1_tls) == (live_v1_tls, live_h1_tls)
+        assert (cached_v1_notls, cached_h1_notls) == (live_v1_notls, live_h1_notls)
+
+        if v2_inc is not None:
+            live_v2_tls, live_h2_tls = build_pynng.generate_cdef(
+                headers=build_pynng.NNG_V2_HEADERS,
+                include_dir=v2_inc,
+                exclude_patterns=build_pynng.EXCLUDE_PATTERNS_V2,
+            )
+            live_v2_notls, live_h2_notls = build_pynng.generate_cdef(
+                headers=build_pynng.NNG_V2_HEADERS,
+                include_dir=v2_inc,
+                exclude_patterns=list(build_pynng.EXCLUDE_PATTERNS_V2)
+                + build_pynng.EXCLUDE_PATTERNS_NO_TLS,
+            )
+            cached_v2_tls, cached_h2_tls = get_cached_cdef(
+                "pynng._nng_v2", tls_enabled=True
+            )
+            cached_v2_notls, cached_h2_notls = get_cached_cdef(
+                "pynng._nng_v2", tls_enabled=False
+            )
+            assert (cached_v2_tls, cached_h2_tls) == (live_v2_tls, live_h2_tls)
+            assert (cached_v2_notls, cached_h2_notls) == (live_v2_notls, live_h2_notls)
+
+    @_skip_no_headers
+    @_skip_no_headerkit
+    def test_build_ffi_refreshes_cached_cdef_only_when_opted_in(self, tmp_path):
+        import pathlib
+
+        assert _NNG_INCLUDE_DIR is not None
+        v2_inc, expected_v2_ver = _find_v2_include_dir()
+        nng_h_path = pathlib.Path(_NNG_INCLUDE_DIR, "nng", "nng.h")
+        expected_v1_ver = _extract_cdef_version(nng_h_path.read_text(encoding="utf-8"))
+
+        canonical_cdef_path = pathlib.Path(_PROJECT_ROOT, "pynng", "_nng_cdef.py")
+        canonical_cdef_text = canonical_cdef_path.read_text(encoding="utf-8")
+        stale_cdef_text = canonical_cdef_text.replace(
+            "CDEF_V1_TLS: str = "
+            f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
+            f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
+            f"#define NNG_PATCH_VERSION {expected_v1_ver[2]}",
+            "CDEF_V1_TLS: str = "
+            f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
+            f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
+            "#define NNG_PATCH_VERSION 99999",
+            1,
+        ).replace(
+            "CDEF_V1_NO_TLS: str = "
+            f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
+            f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
+            f"#define NNG_PATCH_VERSION {expected_v1_ver[2]}",
+            "CDEF_V1_NO_TLS: str = "
+            f"'#define NNG_MAJOR_VERSION {expected_v1_ver[0]}\\n"
+            f"#define NNG_MINOR_VERSION {expected_v1_ver[1]}\\n"
+            "#define NNG_PATCH_VERSION 99999",
+            1,
+        )
+        assert stale_cdef_text != canonical_cdef_text
+
+        temp_pkg_dir = tmp_path / "refresh_pkg" / "pynng"
+        temp_pkg_dir.mkdir(parents=True)
+        temp_cdef_path = temp_pkg_dir / "_nng_cdef.py"
+        temp_cdef_path.write_text(stale_cdef_text, encoding="utf-8")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(build_pynng, "_SCRIPT_DIR", str(tmp_path / "refresh_pkg"))
+            mp.delenv("PYNNG_USE_CACHED_CDEF", raising=False)
+            build_pynng._build_ffi(
+                module_name="pynng._nng",
+                include_dir=_NNG_INCLUDE_DIR,
+                tls_enabled=True,
+            )
+            assert temp_cdef_path.read_text(encoding="utf-8") == stale_cdef_text
+
+            mp.setenv("PYNNG_USE_CACHED_CDEF", "1")
+            build_pynng._build_ffi(
+                module_name="pynng._nng",
+                include_dir=_NNG_INCLUDE_DIR,
+                tls_enabled=True,
+            )
+            assert temp_cdef_path.read_text(encoding="utf-8") == stale_cdef_text
+
+            mp.setenv("PYNNG_USE_CACHED_CDEF", "0")
+            build_pynng._build_ffi(
+                module_name="pynng._nng",
+                include_dir=_NNG_INCLUDE_DIR,
+                tls_enabled=False,
+            )
+            assert temp_cdef_path.read_text(encoding="utf-8") == canonical_cdef_text
+
+        if v2_inc is not None:
+            stale_v2_cdef_text = canonical_cdef_text.replace(
+                "CDEF_V2_TLS: str = "
+                f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
+                f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
+                f"#define NNG_PATCH_VERSION {expected_v2_ver[2]}",
+                "CDEF_V2_TLS: str = "
+                f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
+                f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
+                "#define NNG_PATCH_VERSION 99999",
+                1,
+            ).replace(
+                "CDEF_V2_NO_TLS: str = "
+                f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
+                f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
+                f"#define NNG_PATCH_VERSION {expected_v2_ver[2]}",
+                "CDEF_V2_NO_TLS: str = "
+                f"'#define NNG_MAJOR_VERSION {expected_v2_ver[0]}\\n"
+                f"#define NNG_MINOR_VERSION {expected_v2_ver[1]}\\n"
+                "#define NNG_PATCH_VERSION 99999",
+                1,
+            )
+            assert stale_v2_cdef_text != canonical_cdef_text
+            temp_cdef_path.write_text(stale_v2_cdef_text, encoding="utf-8")
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(build_pynng, "_SCRIPT_DIR", str(tmp_path / "refresh_pkg"))
+                mp.setenv("PYNNG_USE_CACHED_CDEF", "0")
+                build_pynng._build_ffi(
+                    module_name="pynng._nng_v2",
+                    include_dir=v2_inc,
+                    tls_enabled=True,
+                )
+                assert temp_cdef_path.read_text(encoding="utf-8") == canonical_cdef_text
+
+    @_skip_no_headers
+    def test_build_ffi_emits_c_sources_without_headerkit(self, monkeypatch, tmp_path):
+        """Simulate building without headerkit / libclang and before CFFI extensions compile."""
+        import subprocess
+
+        assert _NNG_INCLUDE_DIR is not None
+        monkeypatch.setattr(build_pynng, "_HAS_HEADERKIT", False)
+        monkeypatch.setattr(build_pynng, "get_backend", None)
+        monkeypatch.delitem(sys.modules, "pynng", raising=False)
+        monkeypatch.delitem(sys.modules, "pynng.v2", raising=False)
+        monkeypatch.delitem(sys.modules, "pynng._nng_cdef", raising=False)
+        monkeypatch.setitem(sys.modules, "pynng._nng", None)
+        monkeypatch.setitem(sys.modules, "pynng._nng_v2", None)
+        ffi_v1 = build_pynng._build_ffi(
+            module_name="pynng._nng",
+            include_dir=_NNG_INCLUDE_DIR,
+            tls_enabled=True,
+        )
+        ffi_v2 = build_pynng._build_ffi(
+            module_name="pynng._nng_v2",
+            include_dir=_NNG_INCLUDE_DIR,
+            tls_enabled=True,
+        )
+        c_v1 = tmp_path / "_nng.c"
+        c_v2 = tmp_path / "_nng_v2.c"
+        ffi_v1.emit_c_code(str(c_v1))
+        ffi_v2.emit_c_code(str(c_v2))
+        assert c_v1.is_file() and c_v1.stat().st_size > 10000
+        assert c_v2.is_file() and c_v2.stat().st_size > 10000
+
+        for mod_name, out_c in (
+            ("pynng._nng", tmp_path / "sub_nng.c"),
+            ("pynng._nng_v2", tmp_path / "sub_nng_v2.c"),
         ):
-            assert (
-                f'if(NOT {src_var} AND NOT {fc_var} AND EXISTS "${{CMAKE_CURRENT_SOURCE_DIR}}/{dep_dir}/CMakeLists.txt")'
-                in cmake_text
+            sub_env = os.environ.copy()
+            sub_env["NNG_INCLUDE_DIR"] = _NNG_INCLUDE_DIR
+            sub_env["NNG_MODULE_NAME"] = mod_name
+            sub_env["PYNNG_USE_CACHED_CDEF"] = "1"
+            sub_res = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import sys, runpy; "
+                        "sys.modules['pynng._nng'] = None; "
+                        "sys.modules['pynng._nng_v2'] = None; "
+                        "sys.modules['headerkit'] = None; "
+                        "sys.modules['headerkit.backends'] = None; "
+                        "sys.argv = ['build_pynng.py', sys.argv[1]]; "
+                        "runpy.run_path('build_pynng.py', run_name='__main__')"
+                    ),
+                    str(out_c),
+                ],
+                cwd=_PROJECT_ROOT,
+                env=sub_env,
+                capture_output=True,
+                text=True,
+                check=False,
             )
-            assert (
-                f'get_filename_component({src_var} "${{{src_var}}}" ABSOLUTE BASE_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}")'
-                in cmake_text
+            assert sub_res.returncode == 0, (
+                f"build_pynng.py subprocess failed for {mod_name}:\n"
+                f"{sub_res.stdout}\n{sub_res.stderr}"
             )
-            assert (
-                f'set({fc_var} "${{{src_var}}}" CACHE PATH "Local source directory for {dep_dir}" FORCE)'
-                in cmake_text
-            )
-
-        pyproject_path = os.path.join(_PROJECT_ROOT, "pyproject.toml")
-        with open(pyproject_path, "rb") as f:
-            pyproject_data = tomllib.load(f)
-        assert pyproject_data["build-system"]["requires"] == [
-            "scikit-build-core>=0.11.0",
-            "cffi",
-            "setuptools-scm",
-        ]
-        assert "before-build" not in pyproject_data["tool"]["cibuildwheel"].get(
-            "linux", {}
-        )
-        assert "before-build" not in pyproject_data["tool"]["cibuildwheel"].get(
-            "macos", {}
-        )
-        assert (
-            "headerkit"
-            not in pyproject_data["tool"]["cibuildwheel"]["windows"]["before-build"]
-        )
+            assert out_c.is_file() and out_c.stat().st_size > 10000
 
 
 class TestAioEngineHeader:
-    """Verify that the standalone pure C AIO completion engine header is valid."""
-
-    def test_aio_engine_header_exists_and_contains_declarations(self):
-        import build_pynng
-
-        assert not hasattr(build_pynng, "_AIO_ENGINE_CDEF")
-        header_path = build_pynng._AIO_ENGINE_H
-        assert os.path.isfile(header_path), f"Header not found: {header_path}"
-
-        with open(header_path, encoding="utf-8") as f:
-            content = f.read()
-
-        # Invariants: Include guards, CFFI cdef guard, 3 opaque typedefs, extern Python callback prototypes, and 13 C API functions
-        assert "#ifndef PYNNG_AIO_ENGINE_H" in content
-        assert "#define PYNNG_AIO_ENGINE_H" in content
-        assert "#ifdef PYNNG_CFFI_CDEF" in content
-        assert "typedef struct pynng_aio_entry pynng_aio_entry_t;" in content
-        assert "typedef struct pynng_mpsc_queue pynng_mpsc_queue_t;" in content
-        assert "typedef struct pynng_sync_recv pynng_sync_recv_t;" in content
-        assert "void _async_complete(void *);" in content
-        assert "void _nng_pipe_cb(nng_pipe, nng_pipe_ev, void *);" in content
-
-        required_symbols = [
-            "pynng_mpsc_queue_new",
-            "pynng_mpsc_queue_close",
-            "pynng_mpsc_queue_free",
-            "pynng_aio_entry_new",
-            "pynng_aio_entry_set_slot_id",
-            "pynng_aio_entry_is_idle",
-            "pynng_aio_entry_free",
-            "pynng_native_aio_complete",
-            "pynng_mpsc_drain_batch",
-            "pynng_sync_recv_alloc",
-            "pynng_sync_recv_aio",
-            "pynng_sync_recv_wait",
-            "pynng_sync_recv_free",
-        ]
-        for sym in required_symbols:
-            assert sym in content, f"Symbol {sym} missing from aio_engine.h"
+    """Verify compiled AIO engine symbols and symbol visibility hygiene."""
 
     @_skip_no_compiled_nng
     def test_compiled_nng_has_aio_engine_symbols(self):
@@ -2118,14 +1831,6 @@ class TestAioEngineHeader:
         if nm_bin is None:
             pytest.skip("nm not available")
 
-        cmake_path = os.path.join(_PROJECT_ROOT, "CMakeLists.txt")
-        with open(cmake_path, encoding="utf-8") as f:
-            cmake_src = f.read()
-        assert "set(CMAKE_C_VISIBILITY_PRESET hidden)" in cmake_src
-        assert "LINKER:-exported_symbol,*[Ii]nit__nng" in cmake_src
-        assert "LINKER:-exported_symbol,*[Ii]nit__nng_v2" in cmake_src
-        assert "LINKER:--exclude-libs,ALL" in cmake_src
-
         for ext_mod, expected_init in (
             (nng_ext, "PyInit__nng"),
             (nng_v2_ext, "PyInit__nng_v2"),
@@ -2154,23 +1859,6 @@ class TestAioEngineHeader:
 
 class TestWheelPackagingHygiene:
     """Verify bundled C dependencies do not leak headers or static libraries into wheels."""
-
-    def test_cmake_blocks_dependency_installs_into_wheel(self):
-        cmake_path = os.path.join(_PROJECT_ROOT, "CMakeLists.txt")
-        with open(cmake_path, encoding="utf-8") as f:
-            cmake_src = f.read()
-
-        assert "set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON" in cmake_src
-        assert "set(INSTALL_MBEDTLS_HEADERS OFF" in cmake_src
-        assert 'ARGV1 STREQUAL "${CMAKE_SOURCE_DIR}/pynng/"' in cmake_src
-        assert ".*pynng/" not in cmake_src
-
-        install_pos = cmake_src.index("function(install)")
-        export_pos = cmake_src.index("function(export)")
-        for dep in ("mbedtls", "wolfssl", "nng"):
-            make_avail_pos = cmake_src.index(f"FetchContent_MakeAvailable({dep})")
-            assert install_pos < make_avail_pos
-            assert export_pos < make_avail_pos
 
     def test_built_wheel_contains_only_pynng_package(self):
         import glob

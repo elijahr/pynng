@@ -132,6 +132,81 @@ endif()
 # Function to download and build dependencies
 include(FetchContent)
 
+function(_pynng_configure_local_source_dir dep_upper subdir)
+  if(NOT ${dep_upper}_SOURCE_DIR AND NOT FETCHCONTENT_SOURCE_DIR_${dep_upper} AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${subdir}/CMakeLists.txt")
+    set(${dep_upper}_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${subdir}")
+  endif()
+  if(${dep_upper}_SOURCE_DIR)
+    get_filename_component(_abs_dir "${${dep_upper}_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(${dep_upper}_SOURCE_DIR "${_abs_dir}" PARENT_SCOPE)
+    set(FETCHCONTENT_SOURCE_DIR_${dep_upper} "${_abs_dir}" CACHE PATH "Local source directory for ${subdir}" FORCE)
+  endif()
+endfunction()
+
+function(_pynng_configure_cffi_extension target_name c_output_file nng_include_dir)
+  # USE_SABI produces abi3-tagged wheels importable by Python 3.10+.
+  # PyPy doesn't support the stable ABI, so fall back to normal builds.
+  if(SKBUILD_SABI_COMPONENT)
+    Python_add_library(${target_name} MODULE ${c_output_file} WITH_SOABI USE_SABI 3.10)
+  else()
+    Python_add_library(${target_name} MODULE ${c_output_file} WITH_SOABI)
+  endif()
+
+  # C11 standard is required for stdatomic.h in pynng's MPSC queue.
+  set_target_properties(${target_name} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
+  if(MSVC)
+    target_compile_options(${target_name} PRIVATE /std:c11 /experimental:c11atomics)
+  else()
+    target_compile_options(${target_name} PRIVATE -fvisibility=hidden)
+    if(APPLE)
+      target_link_options(${target_name} PRIVATE "LINKER:-exported_symbol,*[Ii]nit_${target_name}")
+    elseif(UNIX)
+      target_link_options(${target_name} PRIVATE "LINKER:--exclude-libs,ALL")
+    endif()
+  endif()
+
+  target_include_directories(${target_name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${nng_include_dir}
+    ${Python_INCLUDE_DIRS})
+
+  if(WIN32)
+    target_link_libraries(${target_name} PRIVATE
+      ${ARGN}
+      ${Python_LIBRARIES}
+      Ws2_32
+      Advapi32
+      Bcrypt)
+  else()
+    target_link_libraries(${target_name} PRIVATE
+      ${ARGN}
+      ${Python_LIBRARIES}
+      pthread)
+
+    # Only link -latomic on Linux/non-Apple platforms. macOS provides atomic
+    # intrinsics in the compiler runtime and has no libatomic. The universal2
+    # cross-compilation also breaks CheckCSourceCompiles for this test.
+    # See: https://github.com/codypiersall/pynng/issues/133
+    if(NOT APPLE)
+      if(NOT DEFINED HAVE_ATOMICS_WITHOUT_LIB)
+        include(CheckCSourceCompiles)
+        check_c_source_compiles("
+          #include <stdatomic.h>
+          int main(void) {
+            _Atomic long long x = 0;
+            __atomic_fetch_add(&x, 1, __ATOMIC_SEQ_CST);
+            return 0;
+          }
+        " HAVE_ATOMICS_WITHOUT_LIB)
+      endif()
+      if(NOT HAVE_ATOMICS_WITHOUT_LIB)
+        target_link_libraries(${target_name} PRIVATE atomic)
+      endif()
+    endif()
+  endif()
+endfunction()
+
 # ============================================
 # TLS Engine Configuration
 # ============================================
@@ -205,13 +280,7 @@ if(PYNNG_TLS_ENGINE STREQUAL "mbed")
   set(LINK_WITH_PTHREAD OFF CACHE BOOL "Don't link mbedtls with pthread" FORCE)
   set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "Don't treat warnings as errors in mbedTLS" FORCE)
 
-  if(NOT MBEDTLS_SOURCE_DIR AND NOT FETCHCONTENT_SOURCE_DIR_MBEDTLS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/mbedtls/CMakeLists.txt")
-    set(MBEDTLS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mbedtls")
-  endif()
-  if(MBEDTLS_SOURCE_DIR)
-    get_filename_component(MBEDTLS_SOURCE_DIR "${MBEDTLS_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    set(FETCHCONTENT_SOURCE_DIR_MBEDTLS "${MBEDTLS_SOURCE_DIR}" CACHE PATH "Local source directory for mbedtls" FORCE)
-  endif()
+  _pynng_configure_local_source_dir(MBEDTLS mbedtls)
 
   FetchContent_Declare(
     mbedtls
@@ -268,13 +337,7 @@ if(PYNNG_TLS_ENGINE STREQUAL "wolf")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-error=stringop-overflow")
   endif()
 
-  if(NOT WOLFSSL_SOURCE_DIR AND NOT FETCHCONTENT_SOURCE_DIR_WOLFSSL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/wolfssl/CMakeLists.txt")
-    set(WOLFSSL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/wolfssl")
-  endif()
-  if(WOLFSSL_SOURCE_DIR)
-    get_filename_component(WOLFSSL_SOURCE_DIR "${WOLFSSL_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    set(FETCHCONTENT_SOURCE_DIR_WOLFSSL "${WOLFSSL_SOURCE_DIR}" CACHE PATH "Local source directory for wolfssl" FORCE)
-  endif()
+  _pynng_configure_local_source_dir(WOLFSSL wolfssl)
 
   FetchContent_Declare(
     wolfssl
@@ -345,13 +408,7 @@ elseif(WIN32)
 endif()
 
 # Download NNG
-if(NOT NNG_SOURCE_DIR AND NOT FETCHCONTENT_SOURCE_DIR_NNG AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nng/CMakeLists.txt")
-  set(NNG_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/nng")
-endif()
-if(NNG_SOURCE_DIR)
-  get_filename_component(NNG_SOURCE_DIR "${NNG_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-  set(FETCHCONTENT_SOURCE_DIR_NNG "${NNG_SOURCE_DIR}" CACHE PATH "Local source directory for nng" FORCE)
-endif()
+_pynng_configure_local_source_dir(NNG nng)
 
 FetchContent_Declare(
   nng
@@ -396,67 +453,7 @@ add_custom_command(
 # Python Extension Module
 # ============================================
 
-# USE_SABI produces abi3-tagged wheels importable by Python 3.10+.
-# PyPy doesn't support the stable ABI, so fall back to normal builds.
-if(SKBUILD_SABI_COMPONENT)
-  Python_add_library(_nng MODULE ${CFFI_OUTPUT_FILE} WITH_SOABI USE_SABI 3.10)
-else()
-  Python_add_library(_nng MODULE ${CFFI_OUTPUT_FILE} WITH_SOABI)
-endif()
-
-# C11 standard is required for stdatomic.h in pynng's MPSC queue.
-set_target_properties(_nng PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-
-if(MSVC)
-  target_compile_options(_nng PRIVATE /std:c11 /experimental:c11atomics)
-else()
-  target_compile_options(_nng PRIVATE -fvisibility=hidden)
-  if(APPLE)
-    target_link_options(_nng PRIVATE "LINKER:-exported_symbol,*[Ii]nit__nng")
-  elseif(UNIX)
-    target_link_options(_nng PRIVATE "LINKER:--exclude-libs,ALL")
-  endif()
-endif()
-
-# Include directories for Python and NNG headers
-target_include_directories(_nng PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/src
-  ${nng_SOURCE_DIR}/include
-  ${Python_INCLUDE_DIRS})
-
-# Link libraries
-if(WIN32)
-  target_link_libraries(_nng PRIVATE
-    nng
-    ${Python_LIBRARIES}
-    Ws2_32
-    Advapi32
-    Bcrypt)
-else()
-  target_link_libraries(_nng PRIVATE
-    nng
-    ${Python_LIBRARIES}
-    pthread)
-
-  # Only link -latomic on Linux/non-Apple platforms. macOS provides atomic
-  # intrinsics in the compiler runtime and has no libatomic. The universal2
-  # cross-compilation also breaks CheckCSourceCompiles for this test.
-  # See: https://github.com/codypiersall/pynng/issues/133
-  if(NOT APPLE)
-    include(CheckCSourceCompiles)
-    check_c_source_compiles("
-      #include <stdatomic.h>
-      int main(void) {
-        _Atomic long long x = 0;
-        __atomic_fetch_add(&x, 1, __ATOMIC_SEQ_CST);
-        return 0;
-      }
-    " HAVE_ATOMICS_WITHOUT_LIB)
-    if(NOT HAVE_ATOMICS_WITHOUT_LIB)
-      target_link_libraries(_nng PRIVATE atomic)
-    endif()
-  endif()
-endif()
+_pynng_configure_cffi_extension(_nng "${CFFI_OUTPUT_FILE}" "${nng_SOURCE_DIR}/include" nng)
 
 # ============================================
 # NNG v2 Configuration (ExternalProject for target isolation)
@@ -469,13 +466,7 @@ if(BUILD_NNG_V2)
   # We use FetchContent_Populate instead of FetchContent_MakeAvailable because
   # MakeAvailable would call add_subdirectory, causing a CMake target collision
   # with v1's "nng" target. The v2 source is built separately via ExternalProject.
-  if(NOT NNG_V2_SOURCE_DIR AND NOT FETCHCONTENT_SOURCE_DIR_NNG_V2 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nng_v2/CMakeLists.txt")
-    set(NNG_V2_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/nng_v2")
-  endif()
-  if(NNG_V2_SOURCE_DIR)
-    get_filename_component(NNG_V2_SOURCE_DIR "${NNG_V2_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    set(FETCHCONTENT_SOURCE_DIR_NNG_V2 "${NNG_V2_SOURCE_DIR}" CACHE PATH "Local source directory for nng_v2" FORCE)
-  endif()
+  _pynng_configure_local_source_dir(NNG_V2 nng_v2)
 
   FetchContent_Declare(
     nng_v2
@@ -714,69 +705,11 @@ set(WOLFSSL_FOUND TRUE)
   # v2 Python Extension Module
   # ============================================
 
-  if(SKBUILD_SABI_COMPONENT)
-    Python_add_library(_nng_v2 MODULE ${CFFI_V2_OUTPUT_FILE} WITH_SOABI USE_SABI 3.10)
-  else()
-    Python_add_library(_nng_v2 MODULE ${CFFI_V2_OUTPUT_FILE} WITH_SOABI)
-  endif()
-
-  # C11 standard is required for stdatomic.h in pynng's MPSC queue.
-  set_target_properties(_nng_v2 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-
-  # Compile options for v2 extension
-  if(MSVC)
-    target_compile_options(_nng_v2 PRIVATE /std:c11 /experimental:c11atomics)
-  else()
-    target_compile_options(_nng_v2 PRIVATE -fvisibility=hidden)
-    if(APPLE)
-      target_link_options(_nng_v2 PRIVATE "LINKER:-exported_symbol,*[Ii]nit__nng_v2")
-    elseif(UNIX)
-      target_link_options(_nng_v2 PRIVATE "LINKER:--exclude-libs,ALL")
-    endif()
-  endif()
-
-  # Include directories
-  target_include_directories(_nng_v2 PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${NNG_V2_INSTALL_DIR}/include
-    ${Python_INCLUDE_DIRS})
-
   # Link libraries. nng v2's static lib has undefined TLS symbols, so we
   # link against the same TLS library we already built for v1 via FetchContent
   # (or the system OpenSSL if that engine was selected).
   # _TLS_LINK_LIBS is set during engine configuration above.
-  if(WIN32)
-    target_link_libraries(_nng_v2 PRIVATE
-      nng_v2_imported
-      ${_TLS_LINK_LIBS}
-      ${Python_LIBRARIES}
-      Ws2_32
-      Advapi32
-      Bcrypt)
-  else()
-    target_link_libraries(_nng_v2 PRIVATE
-      nng_v2_imported
-      ${_TLS_LINK_LIBS}
-      ${Python_LIBRARIES}
-      pthread)
-
-    if(NOT APPLE)
-      if(NOT DEFINED HAVE_ATOMICS_WITHOUT_LIB)
-        include(CheckCSourceCompiles)
-        check_c_source_compiles("
-          #include <stdatomic.h>
-          int main(void) {
-            _Atomic long long x = 0;
-            __atomic_fetch_add(&x, 1, __ATOMIC_SEQ_CST);
-            return 0;
-          }
-        " HAVE_ATOMICS_WITHOUT_LIB)
-      endif()
-      if(NOT HAVE_ATOMICS_WITHOUT_LIB)
-        target_link_libraries(_nng_v2 PRIVATE atomic)
-      endif()
-    endif()
-  endif()
+  _pynng_configure_cffi_extension(_nng_v2 "${CFFI_V2_OUTPUT_FILE}" "${NNG_V2_INSTALL_DIR}/include" nng_v2_imported ${_TLS_LINK_LIBS})
 
   # Install v2 extension module
   install(TARGETS _nng_v2 DESTINATION ${SKBUILD_PROJECT_NAME})

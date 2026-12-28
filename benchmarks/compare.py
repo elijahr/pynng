@@ -11,10 +11,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 
-def format_delta(delta: float, higher_is_better: bool = True) -> Tuple[str, str]:
+def format_delta(delta: float, higher_is_better: bool = True) -> tuple[str, str]:
     """Format delta percentage and assign status indicator."""
     abs_delta = abs(delta)
     if abs_delta < 5.0:
@@ -30,7 +30,7 @@ def format_delta(delta: float, higher_is_better: bool = True) -> Tuple[str, str]
 
 def compare_benchmarks(
     base_file: str, pr_file: str, fail_threshold: float | None = None
-) -> Tuple[str, bool]:
+) -> tuple[str, bool]:
     with open(base_file, "r", encoding="utf-8") as f:
         base_data = json.load(f)
     with open(pr_file, "r", encoding="utf-8") as f:
@@ -39,12 +39,12 @@ def compare_benchmarks(
     base_meta = base_data.get("metadata", {})
     pr_meta = pr_data.get("metadata", {})
 
-    base_map: Dict[str, Dict[str, Any]] = {}
+    base_map: dict[str, dict[str, Any]] = {}
     for b in base_data.get("benchmarks", []):
         key = f"{b['name']}|{b.get('transport', '')}|{b.get('protocol', '')}"
         base_map[key] = b
 
-    pr_map: Dict[str, Dict[str, Any]] = {}
+    pr_map: dict[str, dict[str, Any]] = {}
     for b in pr_data.get("benchmarks", []):
         key = f"{b['name']}|{b.get('transport', '')}|{b.get('protocol', '')}"
         pr_map[key] = b
@@ -61,12 +61,8 @@ def compare_benchmarks(
     )
 
     lines.append("### 1. Throughput Benchmarks (Higher is better)")
-    lines.append(
-        "| Benchmark | Transport | Base msgs/s | PR msgs/s | Delta | Status |"
-    )
-    lines.append(
-        "| :--- | :---: | :---: | :---: | :---: | :---: |"
-    )
+    lines.append("| Benchmark | Transport | Base msgs/s | PR msgs/s | Delta | Status |")
+    lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
 
     has_hard_regression = False
     max_regression = 0.0
@@ -100,9 +96,7 @@ def compare_benchmarks(
     lines.append(
         "| Benchmark | Transport | Base p50 | PR p50 | Base p99 | PR p99 | Delta (p50) | Status |"
     )
-    lines.append(
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
-    )
+    lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
     # Latency metrics
     for key, pr_bench in pr_map.items():

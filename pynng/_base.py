@@ -13,7 +13,7 @@ This is an internal module. Users should import from ``pynng`` (v1) or
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 import contextlib
 import logging
 import math
@@ -42,7 +42,7 @@ from ._finalized import (
     is_nng_finalized as _is_nng_finalized,
     retain_closed as _retain_closed,
 )
-from .exceptions import Closed, NNGException
+from .exceptions import BadState, Closed, NNGException, NoEntry, Timeout
 
 if TYPE_CHECKING:
     import cffi
@@ -80,6 +80,15 @@ if TYPE_CHECKING:
 else:
     ReadableBuffer: TypeAlias = bytes | bytearray | memoryview
     WritableBuffer: TypeAlias = bytearray | memoryview
+
+
+class _StatLike(Protocol):
+    @property
+    def name(self) -> str: ...
+    @property
+    def value(self) -> int | str | bool | None: ...
+    @property
+    def children(self) -> Sequence[_StatLike]: ...
 
 
 class _PipeSendChannelLike(Protocol):
@@ -925,6 +934,7 @@ class Socket:
     # Surveyor0 sets this False: nng extends a zero recv timeout to the end
     # of the survey (surv0_ctx_recv), so a nonblocking recv can block.
     _nonblock_recv_first: bool = True
+    _default_raw: ClassVar[bool] = False
     _opener: _OpenerFn | None = None
     _raw_opener: _OpenerFn | None = None
 
@@ -962,7 +972,7 @@ class Socket:
         reconnect_time_min: int | None = None,
         reconnect_time_max: int | None = None,
         opener: _OpenerFn | None = None,
-        raw: bool = False,
+        raw: bool | None = None,
         block_on_dial: bool | None = None,
         async_backend: str | None = None,
     ) -> None:
@@ -997,9 +1007,10 @@ class Socket:
         self._socket = _ffi.new(
             "nng_socket *",
         )
+        is_raw = self._default_raw if raw is None else raw
         if opener is not None:
             self._opener = opener
-        elif raw and getattr(self, "_raw_opener", None) is not None:
+        elif is_raw and getattr(self, "_raw_opener", None) is not None:
             self._opener = self._raw_opener
         elif getattr(self, "_opener", None) is None:
             raise TypeError("Cannot directly instantiate a Socket.  Try a subclass.")
@@ -1694,6 +1705,20 @@ class Socket:
         stream_cls = self._pipe_event_stream_class or PipeEventStream
         return stream_cls(self)
 
+    def stats(self) -> _StatLike | None:
+        """Get snapshot of statistics for this socket."""
+        raise NotImplementedError
+
+    def stat(self, name: str) -> int | str | bool | None:
+        """Get a single statistic value by name for this socket."""
+        st = self.stats()
+        if st is None:
+            raise KeyError(name)
+        for child in st.children:
+            if child.name == name:
+                return child.value
+        raise KeyError(name)
+
     def _try_associate_msg_with_pipe(self, msg: Message) -> None:
         """Looks up the nng_msg associated with the ``msg`` and attempts to
         set it on the Message ``msg``
@@ -1711,6 +1736,197 @@ class Socket:
                 # The pipe is already removed; do not put it back in self._pipes.
                 pipe_cls = self._pipe_class or Pipe
                 msg.pipe = pipe_cls(lib_pipe, self)
+
+
+class _SubMixin:
+    """Shared subscription helpers for v1 and v2 Sub0 sockets."""
+
+    _init_topics: str | bytes | Iterable[str | bytes] | None
+    _sub_lock: threading.RLock
+    _subscriptions: set[bytes]
+
+    def subscribe(self, topic: str | bytes) -> None:
+        raise NotImplementedError
+
+    def unsubscribe(self, topic: str | bytes) -> None:
+        raise NotImplementedError
+
+    def _configure_protocol_options(self) -> None:
+        topics = self._init_topics
+        self._init_topics = None
+        if topics is not None:
+            if isinstance(topics, (str, bytes)):
+                topics = [topics]
+            for topic in topics:
+                self.subscribe(topic)
+
+    @property
+    def subscriptions(self) -> frozenset[bytes]:
+        """Return a frozenset of current subscriptions (as bytes)."""
+        with self._sub_lock:
+            return frozenset(self._subscriptions)
+
+    def subscribe_all(self, topics: Iterable[str | bytes]) -> None:
+        """Subscribe to multiple topics at once.
+
+        Args:
+            topics: An iterable of :class:`str` or :class:`bytes` topics.
+
+        """
+        for topic in topics:
+            self.subscribe(topic)
+
+    def unsubscribe_all(self) -> None:
+        """Unsubscribe from all current subscriptions."""
+        with self._sub_lock:
+            current = list(self._subscriptions)
+            for topic in current:
+                try:
+                    self.unsubscribe(topic)
+                except NoEntry:
+                    pass
+
+
+class _SurveyorMixin(Socket):
+    """Shared survey state-tracking methods for v1 and v2 Surveyor0 sockets."""
+
+    _survey_active: bool
+    survey_time = MsOption("surveyor:survey-time")
+
+    def _is_raw(self) -> bool:
+        return bool(getattr(self, "raw"))
+
+    def send(self, data: ReadableBuffer, block: bool = True) -> None:
+        _ensure_can_send(data)
+        if not self._is_raw():
+            self._survey_active = True
+            try:
+                super().send(data, block=block)
+            except BaseException:
+                self._survey_active = False
+                raise
+        else:
+            super().send(data, block=block)
+
+    def send_msg(self, msg: Message, block: bool = True) -> None:
+        with msg._mem_freed_lock:
+            msg._ensure_can_send()
+        if not self._is_raw():
+            self._survey_active = True
+            try:
+                super().send_msg(msg, block=block)
+            except BaseException:
+                self._survey_active = False
+                raise
+        else:
+            super().send_msg(msg, block=block)
+
+    async def asend(self, data: ReadableBuffer) -> None:
+        _ensure_can_send(data)
+        if not self._is_raw():
+            self._survey_active = True
+            try:
+                await super().asend(data)
+            except BaseException:
+                self._survey_active = False
+                raise
+        else:
+            await super().asend(data)
+
+    async def asend_msg(self, msg: Message) -> None:
+        with msg._mem_freed_lock:
+            msg._ensure_can_send()
+        if not self._is_raw():
+            self._survey_active = True
+            try:
+                await super().asend_msg(msg)
+            except BaseException:
+                self._survey_active = False
+                raise
+        else:
+            await super().asend_msg(msg)
+
+    def recv_msg(self, block: bool = True) -> Message:
+        base_lib = cast(_BaseLibProtocol, self._lib)
+        try:
+            return super().recv_msg(block=block)
+        except Timeout:
+            self._survey_active = False
+            raise
+        except BadState as e:
+            if self._survey_active:
+                self._survey_active = False
+                raise Timeout("Timed out", int(base_lib.NNG_ETIMEDOUT)) from e
+            raise
+
+    async def arecv_msg(self) -> Message:
+        base_lib = cast(_BaseLibProtocol, self._lib)
+        try:
+            return await super().arecv_msg()
+        except Timeout:
+            self._survey_active = False
+            raise
+        except BadState as e:
+            if self._survey_active:
+                self._survey_active = False
+                raise Timeout("Timed out", int(base_lib.NNG_ETIMEDOUT)) from e
+            raise
+
+    async def asurvey(
+        self,
+        data: ReadableBuffer,
+        *,
+        timeout: int | None = None,
+        max_responses: int | None = None,
+    ) -> list[bytes]:
+        """Send a survey and collect all responses until timeout.
+
+        Args:
+            data: Survey message to send (bytes).
+            timeout: Response collection timeout in ms. If None, uses
+                the socket's recv_timeout.
+            max_responses: Maximum number of responses to collect. If
+                None (the default), collects all responses until timeout.
+                Useful for bounding memory usage when the number of
+                respondents is unknown.
+
+        Returns:
+            list[bytes]: All responses received before timeout or
+            max_responses limit.
+
+        Note:
+            The survey protocol does not support nng contexts, so when a
+            ``timeout`` is provided this method temporarily modifies the
+            socket-level ``recv_timeout``. A try/finally block ensures the
+            original value is restored, but callers sharing the socket
+            across concurrent tasks should be aware this is not task-safe.
+            If task-safety is required, use a dedicated socket per task.
+        """
+        old_recv_timeout = self.recv_timeout
+        old_survey_time = self.survey_time
+        if timeout is not None:
+            self.recv_timeout = timeout
+            self.survey_time = timeout
+
+        try:
+            await self.asend(data)
+            responses: list[bytes] = []
+            while True:
+                if max_responses is not None and len(responses) >= max_responses:
+                    break
+                try:
+                    response = await self.arecv()
+                    responses.append(response)
+                except (Timeout, BadState):
+                    break
+            return responses
+        finally:
+            try:
+                if timeout is not None:
+                    self.recv_timeout = old_recv_timeout
+                    self.survey_time = old_survey_time
+            except Closed:
+                pass
 
 
 def _resolve_socket(

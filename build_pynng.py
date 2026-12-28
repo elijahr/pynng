@@ -181,15 +181,21 @@ def _detect_pkg_config() -> str | None:
     return None
 
 
-def _detect_system_paths() -> str | None:
-    """Strategy 4: Common system include paths."""
-    paths = ["/usr/include", "/usr/local/include"]
+def _first_valid_include_dir(paths: Sequence[str], source: str) -> str | None:
+    """Return the first candidate path containing nng/nng.h, else None."""
     for path in paths:
         result = _validate_nng_include_dir(path)
         if result:
-            logger.debug("nng headers found in system path: %s", result)
+            logger.debug("nng headers found in %s: %s", source, result)
             return result
     return None
+
+
+def _detect_system_paths() -> str | None:
+    """Strategy 4: Common system include paths."""
+    return _first_valid_include_dir(
+        ["/usr/include", "/usr/local/include"], "system path"
+    )
 
 
 def _detect_homebrew() -> str | None:
@@ -206,32 +212,23 @@ def _detect_homebrew() -> str | None:
         )
         if output.returncode == 0:
             prefix = output.stdout.strip()
-            include_path = os.path.join(prefix, "include")
-            result = _validate_nng_include_dir(include_path)
+            result = _validate_nng_include_dir(os.path.join(prefix, "include"))
             if result:
                 logger.debug("nng headers found via Homebrew: %s", result)
                 return result
     except (FileNotFoundError, subprocess.TimeoutExpired):
         logger.debug("brew command not available or timed out")
 
-    # Fallback: check common Homebrew prefix paths directly
-    for prefix in ["/opt/homebrew", "/usr/local"]:
-        include_path = os.path.join(prefix, "include")
-        result = _validate_nng_include_dir(include_path)
-        if result:
-            logger.debug("nng headers found in Homebrew prefix: %s", result)
-            return result
-    return None
+    return _first_valid_include_dir(
+        ["/opt/homebrew/include", "/usr/local/include"], "Homebrew prefix"
+    )
 
 
 def _detect_macports() -> str | None:
     """Strategy 6: macOS MacPorts."""
     if sys.platform != "darwin":
         return None
-    result = _validate_nng_include_dir("/opt/local/include")
-    if result:
-        logger.debug("nng headers found via MacPorts: %s", result)
-    return result
+    return _first_valid_include_dir(["/opt/local/include"], "MacPorts")
 
 
 def find_nng_include_dir() -> str | None:
@@ -588,47 +585,25 @@ def _update_cached_cdef_file(
     with _locked_cdef_update(cdef_path):
         mod = _exec_cdef_module(cdef_path)
 
-        cdef_v1_tls, headers_v1_tls = cast(
-            "tuple[str, list[str]]",
-            mod.get_cached_cdef("pynng._nng", tls_enabled=True),
-        )
-        cdef_v1_no_tls, headers_v1_no_tls = cast(
-            "tuple[str, list[str]]",
-            mod.get_cached_cdef("pynng._nng", tls_enabled=False),
-        )
-        cdef_v2_tls, headers_v2_tls = cast(
-            "tuple[str, list[str]]",
-            mod.get_cached_cdef("pynng._nng_v2", tls_enabled=True),
-        )
-        cdef_v2_no_tls, headers_v2_no_tls = cast(
-            "tuple[str, list[str]]",
-            mod.get_cached_cdef("pynng._nng_v2", tls_enabled=False),
-        )
-
-        if module_name == "pynng._nng_v2":
-            if no_tls_cdef is not None and no_tls_headers is not None:
-                cdef_v2_tls = cdef_content
-                headers_v2_tls = list(existing_headers)
-                cdef_v2_no_tls = no_tls_cdef
-                headers_v2_no_tls = list(no_tls_headers)
-            elif tls_enabled:
-                cdef_v2_tls = cdef_content
-                headers_v2_tls = list(existing_headers)
-            else:
-                cdef_v2_no_tls = cdef_content
-                headers_v2_no_tls = list(existing_headers)
+        entries: dict[tuple[str, bool], tuple[str, list[str]]] = {
+            (mod_name, tls_flag): cast(
+                "tuple[str, list[str]]",
+                mod.get_cached_cdef(mod_name, tls_enabled=tls_flag),
+            )
+            for mod_name in ("pynng._nng", "pynng._nng_v2")
+            for tls_flag in (True, False)
+        }
+        target_mod = "pynng._nng_v2" if module_name == "pynng._nng_v2" else "pynng._nng"
+        if no_tls_cdef is not None and no_tls_headers is not None:
+            entries[(target_mod, True)] = (cdef_content, list(existing_headers))
+            entries[(target_mod, False)] = (no_tls_cdef, list(no_tls_headers))
         else:
-            if no_tls_cdef is not None and no_tls_headers is not None:
-                cdef_v1_tls = cdef_content
-                headers_v1_tls = list(existing_headers)
-                cdef_v1_no_tls = no_tls_cdef
-                headers_v1_no_tls = list(no_tls_headers)
-            elif tls_enabled:
-                cdef_v1_tls = cdef_content
-                headers_v1_tls = list(existing_headers)
-            else:
-                cdef_v1_no_tls = cdef_content
-                headers_v1_no_tls = list(existing_headers)
+            entries[(target_mod, tls_enabled)] = (cdef_content, list(existing_headers))
+
+        cdef_v1_tls, headers_v1_tls = entries[("pynng._nng", True)]
+        cdef_v1_no_tls, headers_v1_no_tls = entries[("pynng._nng", False)]
+        cdef_v2_tls, headers_v2_tls = entries[("pynng._nng_v2", True)]
+        cdef_v2_no_tls, headers_v2_no_tls = entries[("pynng._nng_v2", False)]
 
         rendered = _render_cached_cdef_module(
             headers_v1_tls=headers_v1_tls,

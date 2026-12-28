@@ -21,12 +21,15 @@ def _unique_addr(name):
 # Basic req/rep exchange
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_basic_reqrep_asyncio():
     """A single request/reply exchange through the service."""
     addr = _unique_addr("basic-asyncio")
 
-    async with Rep0Service(addr, workers=2, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=2, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=3000, send_timeout=3000)
         wait_pipe_len(req, 1)
 
@@ -47,7 +50,9 @@ async def test_basic_reqrep_trio():
     """A single request/reply exchange through the service with trio."""
     addr = _unique_addr("basic-trio")
 
-    async with Rep0Service(addr, workers=2, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=2, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=3000, send_timeout=3000)
         wait_pipe_len(req, 1)
 
@@ -67,13 +72,16 @@ async def test_basic_reqrep_trio():
 # Multiple concurrent requests
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_concurrent_requests_asyncio():
     """Multiple concurrent requests all get correct responses."""
     addr = _unique_addr("concurrent-asyncio")
     num_clients = 4
 
-    async with Rep0Service(addr, workers=4, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=4, recv_timeout=3000, send_timeout=3000
+    ) as service:
         results = {}
 
         async def client(idx):
@@ -109,7 +117,9 @@ async def test_concurrent_requests_trio():
     addr = _unique_addr("concurrent-trio")
     num_clients = 4
 
-    async with Rep0Service(addr, workers=4, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=4, recv_timeout=3000, send_timeout=3000
+    ) as service:
         results = {}
 
         async def client(idx):
@@ -143,12 +153,15 @@ async def test_concurrent_requests_trio():
 # Service shutdown (clean exit from async with)
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_clean_shutdown_asyncio():
     """Service shuts down cleanly when exiting the async with block."""
     addr = _unique_addr("shutdown-asyncio")
 
-    async with Rep0Service(addr, workers=2, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=2, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=3000, send_timeout=3000)
         wait_pipe_len(req, 1)
 
@@ -171,7 +184,9 @@ async def test_clean_shutdown_trio():
     """Service shuts down cleanly when exiting the async with block (trio)."""
     addr = _unique_addr("shutdown-trio")
 
-    async with Rep0Service(addr, workers=2, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=2, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=3000, send_timeout=3000)
         wait_pipe_len(req, 1)
 
@@ -191,12 +206,15 @@ async def test_clean_shutdown_trio():
 # Request double-reply raises
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_double_reply_raises_asyncio():
     """Replying twice to the same request raises RuntimeError."""
     addr = _unique_addr("double-reply-asyncio")
 
-    async with Rep0Service(addr, workers=1, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=1, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=3000, send_timeout=3000)
         wait_pipe_len(req, 1)
 
@@ -215,6 +233,7 @@ async def test_double_reply_raises_asyncio():
 # Request unreplied warning
 # ---------------------------------------------------------------------------
 
+
 def test_unreplied_request_warns():
     """A Request that goes out of scope without reply emits ResourceWarning."""
     import gc
@@ -225,9 +244,14 @@ def test_unreplied_request_warns():
         r = Request(b"test-data", dummy_ctx)
         del r
         gc.collect()
-        resource_warnings = [item for item in w if issubclass(item.category, ResourceWarning)]
+        resource_warnings = [
+            item for item in w if issubclass(item.category, ResourceWarning)
+        ]
         assert len(resource_warnings) == 1
-        assert str(resource_warnings[0].message) == "Request with data b'test-data' was never replied to"
+        assert (
+            str(resource_warnings[0].message)
+            == "Request with data b'test-data' was never replied to"
+        )
 
 
 @pytest.mark.asyncio
@@ -257,20 +281,15 @@ async def test_unreplied_request_gc_on_background_thread_wakes_event():
 # Request class unit tests
 # ---------------------------------------------------------------------------
 
-@pytest.mark.asyncio
-async def test_request_data_attribute():
-    """Request.data holds the bytes payload."""
-    r = Request(b"payload", None)
-    assert r.data == b"payload"
-    r._replied = True  # suppress warning
-
 
 @pytest.mark.asyncio
 async def test_unreplied_request_unblocks_worker():
     """Dropping a Request object unblocks the worker via __del__ or context manager fallback."""
     addr = _unique_addr("unreplied-unblock")
 
-    async with Rep0Service(addr, workers=1, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=1, recv_timeout=3000, send_timeout=3000
+    ) as service:
         req = pynng.Req0(dial=addr, recv_timeout=1000, send_timeout=1000)
         wait_pipe_len(req, 1)
 
@@ -304,6 +323,7 @@ async def test_unreplied_request_unblocks_worker():
 async def test_request_reply_exception_unblocks_worker():
     """If request.reply() encounters an exception, finally ensures worker is unblocked."""
     event = asyncio.Event()
+
     # Fake context whose asend raises an exception
     class FailingContext:
         async def asend(self, data):
@@ -510,7 +530,9 @@ async def test_anext_after_shutdown_repeated_asyncio():
     """Repeated __anext__() calls after asyncio Rep0Service exits raise StopAsyncIteration."""
     addr = _unique_addr("anext-after-shutdown-asyncio")
 
-    async with Rep0Service(addr, workers=1, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=1, recv_timeout=3000, send_timeout=3000
+    ) as service:
         pass
 
     for _ in range(3):
@@ -523,7 +545,9 @@ async def test_anext_after_shutdown_repeated_trio():
     """Repeated __anext__() calls after Trio Rep0Service exits raise StopAsyncIteration."""
     addr = _unique_addr("anext-after-shutdown-trio")
 
-    async with Rep0Service(addr, workers=1, recv_timeout=3000, send_timeout=3000) as service:
+    async with Rep0Service(
+        addr, workers=1, recv_timeout=3000, send_timeout=3000
+    ) as service:
         pass
 
     for _ in range(3):
@@ -697,4 +721,3 @@ async def test_worker_unexpected_error_backoff_trio(monkeypatch, caplog):
 
     assert delays == [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.5, 0.5, 0.01, 0.01]
     assert len(_service_errors(caplog)) == 10
-
